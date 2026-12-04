@@ -6,6 +6,18 @@ import type { AvailabilityGate } from './useAvailabilityGate'
 import { AvailabilityPanel } from './AvailabilityPanel'
 import { RESTING_TITLE, STUCK_TITLE, WAKING_MESSAGES, WAKING_TITLE } from './messages'
 
+const mockSchedule = vi.hoisted(() => ({
+  tz: 'Europe/Berlin',
+  days: ['mon', 'tue', 'wed', 'thu', 'fri'],
+  fromMinutes: 480,
+  toMinutes: 1320,
+  permanentlyClosed: false,
+}))
+
+vi.mock('../config/schedule', () => ({
+  loadSchedule: () => mockSchedule,
+}))
+
 function makeGate(phase: AvailabilityGate['phase'], busy = false): AvailabilityGate {
   return {
     phase,
@@ -29,6 +41,7 @@ function renderPanel(gate: AvailabilityGate) {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  mockSchedule.permanentlyClosed = false
 })
 
 afterEach(() => {
@@ -120,5 +133,16 @@ describe('AvailabilityPanel', () => {
     unmount()
     expect(document.activeElement).toBe(input)
     input.remove()
+  })
+
+  it('shows the opening-hours line when not permanently closed', () => {
+    renderPanel(makeGate('checking'))
+    expect(screen.getByText(/Opening hours:/)).toBeInTheDocument()
+  })
+
+  it('hides the opening-hours line when permanently closed', () => {
+    mockSchedule.permanentlyClosed = true
+    renderPanel(makeGate('checking'))
+    expect(screen.queryByText(/Opening hours:/)).not.toBeInTheDocument()
   })
 })

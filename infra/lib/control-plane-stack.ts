@@ -3,17 +3,24 @@ import { CfnCondition, CfnOutput, CfnParameter, Duration, Fn, RemovalPolicy, Sta
   aws_iam as iam, aws_lambda as lambda, aws_lambda_nodejs as nodejs,
   aws_logs as logs, aws_scheduler as scheduler } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
-import { readOpeningHours, scheduleCron } from './opening-hours';
+import { readOpeningHours, scheduleCron, type OpeningHours } from './opening-hours';
+
+export interface ControlPlaneStackProps extends StackProps {
+  /** Override the checked-in opening hours (used by tests). */
+  readonly openingHours?: OpeningHours;
+}
 
 export class ControlPlaneStack extends Stack {
-  constructor(scope: Construct, id: string, props?: StackProps) {
+  constructor(scope: Construct, id: string, props?: ControlPlaneStackProps) {
     super(scope, id, props);
     Tags.of(this).add('Project', 'wardrobe-please');
     const instanceId = Fn.importValue('WardrobeBackendInstanceId');
     const instanceArn = this.formatArn({ service: 'ec2', resource: 'instance', resourceName: instanceId });
-    const hours = readOpeningHours();
+    const hours = props?.openingHours ?? readOpeningHours();
     const enabled = new CfnParameter(this, 'SchedulesEnabled', { type: 'String', default: 'true', allowedValues: ['true', 'false'] });
     const active = new CfnCondition(this, 'SchedulesActive', { expression: Fn.conditionEquals(enabled.valueAsString, 'true') });
+    const sweeperEnabled = new CfnParameter(this, 'SweeperEnabled', { type: 'String', default: 'true', allowedValues: ['true', 'false'] });
+    const sweeperActive = new CfnCondition(this, 'SweeperActive', { expression: Fn.conditionEquals(sweeperEnabled.valueAsString, 'true') });
     // Plain parameters support a second deployment after edge creation without a reverse stack reference.
     const distributionId = new CfnParameter(this, 'DistributionId', { default: '', allowedPattern: '(|E[A-Z0-9]+)' });
     const health = new CfnParameter(this, 'HealthcheckUrl', { default: '',
@@ -56,19 +63,21 @@ export class ControlPlaneStack extends Stack {
     ec2Role.addToPolicy(new iam.PolicyStatement({ actions: ['ec2:StartInstances', 'ec2:StopInstances'], resources: [instanceArn] }));
     const sweeperRole = schedulerRole('SweeperScheduleRole');
     sweeper.grantInvoke(sweeperRole);
-    const schedule = (name: string, expression: string, arn: string, role: iam.Role, input: string) => {
+    const schedule = (name: string, expression: string, arn: string, role: iam.Role, input: string, condition: CfnCondition) => {
       const resource = new scheduler.CfnSchedule(this, name, {
         groupName: group.ref, scheduleExpression: expression, scheduleExpressionTimezone: hours.tz,
-        flexibleTimeWindow: { mode: 'OFF' }, state: Fn.conditionIf(active.logicalId, 'ENABLED', 'DISABLED').toString(),
+        flexibleTimeWindow: { mode: 'OFF' }, state: Fn.conditionIf(condition.logicalId, 'ENABLED', 'DISABLED').toString(),
         target: { arn, roleArn: role.roleArn, input, retryPolicy: { maximumEventAgeInSeconds: 60, maximumRetryAttempts: 0 } },
       });
       resource.node.addDependency(role);
     };
-    for (const [name, boundary, action] of [['Start', 'from', 'startInstances'], ['Stop', 'to', 'stopInstances']] as const) {
-      schedule(name, scheduleCron(hours, boundary), `arn:${this.partition}:scheduler:::aws-sdk:ec2:${action}`,
-        ec2Role, JSON.stringify({ InstanceIds: [instanceId] }));
+    if (!hours.permanently_closed) {
+      for (const [name, boundary, action] of [['Start', 'from', 'startInstances'], ['Stop', 'to', 'stopInstances']] as const) {
+        schedule(name, scheduleCron(hours, boundary), `arn:${this.partition}:scheduler:::aws-sdk:ec2:${action}`,
+          ec2Role, JSON.stringify({ InstanceIds: [instanceId] }), active);
+      }
     }
-    schedule('Sweep', 'rate(5 minutes)', sweeper.functionArn, sweeperRole, '{}');
+    schedule('Sweep', 'rate(5 minutes)', sweeper.functionArn, sweeperRole, '{}', sweeperActive);
     new CfnOutput(this, 'FunctionUrl', { value: url.url, exportName: 'WardrobeControlFunctionUrl' });
     new CfnOutput(this, 'FunctionArn', { value: control.functionArn, exportName: 'WardrobeControlFunctionArn' });
     new CfnOutput(this, 'FunctionName', { value: control.functionName });

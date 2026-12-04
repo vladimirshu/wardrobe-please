@@ -17,8 +17,6 @@ if [[ ! -f "$CONFIG" ]]; then
   exit 1
 fi
 
-security unlock-keychain "$HOME/Library/Keychains/login.keychain-db"
-
 # Validate tools, account, secrets metadata and settings before changing AWS.
 python3 "$HELPER" "$CONFIG" preflight
 # Install the repository's pinned CDK dependencies.

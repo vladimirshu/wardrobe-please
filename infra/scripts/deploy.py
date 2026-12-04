@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deployment plumbing for deploy.sh. Uses AWS CLI; never reads secret values."""
 import base64
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,26 @@ STACK = 'WardrobeBackendHost'
 def run(*args, capture=False, **kwargs):
     return subprocess.run(args, check=True, text=True,
                           stdout=subprocess.PIPE if capture else None, **kwargs).stdout
+
+
+# Provide a temporary Docker config without a credential store, so the local build
+# never reads the locked macOS keychain. The user's Docker contexts, plugins and
+# builders are linked in, so the build still reaches the same Docker engine.
+@contextlib.contextmanager
+def credential_free_docker_config():
+    source = Path(os.environ.get('DOCKER_CONFIG', Path.home() / '.docker'))
+    with tempfile.TemporaryDirectory(prefix='wardrobe-docker-build-') as directory:
+        target = Path(directory)
+        settings = {}
+        if (source / 'config.json').is_file():
+            settings = json.loads((source / 'config.json').read_text())
+        for key in ('credsStore', 'credHelpers', 'auths'):
+            settings.pop(key, None)
+        (target / 'config.json').write_text(json.dumps(settings))
+        for name in ('contexts', 'cli-plugins', 'buildx'):
+            if (source / name).exists():
+                (target / name).symlink_to(source / name)
+        yield directory
 
 
 # Run an AWS CLI request and parse its JSON response so deployment steps can use
@@ -180,8 +201,9 @@ def main():
     if (not re.fullmatch(r'\d{12}', config['account_id'])
             or not isinstance(config['stop_after_deploy'], bool)
             or not isinstance(config['schedules_enabled'], bool)
+            or not isinstance(config['sweeper_enabled'], bool)
             or not isinstance(config['budget_usd'], (int, float)) or config['budget_usd'] <= 0):
-        raise RuntimeError('Invalid account_id, stop_after_deploy, schedules_enabled or budget_usd.')
+        raise RuntimeError('Invalid account_id, stop_after_deploy, schedules_enabled, sweeper_enabled or budget_usd.')
     os.environ.update(AWS_PROFILE=config['profile'], AWS_REGION=config['region'],
                       AWS_DEFAULT_REGION=config['region'], AWS_PAGER='', AWS_CLI_AUTO_PROMPT='off')
     for tool in ('aws', 'node', 'npm', 'npx', 'docker'):
@@ -210,8 +232,9 @@ def main():
     tag_file = INFRA / '.deploy-image-tag'
     if action == 'build-image':
         tag = 'release-' + uuid.uuid4().hex
-        run('docker', 'buildx', 'build', '--platform', 'linux/arm64', '--load',
-            '-t', f'wardrobe-backend:{tag}', str(INFRA.parent / 'wardrobe-be'))
+        with credential_free_docker_config() as directory:
+            run('docker', '--config', directory, 'buildx', 'build', '--platform', 'linux/arm64', '--load',
+                '-t', f'wardrobe-backend:{tag}', str(INFRA.parent / 'wardrobe-be'))
         tag_file.write_text(tag)
         return
     if action != 'deploy':
@@ -230,9 +253,14 @@ def main():
                 run('aws', 'ec2', 'wait', 'instance-stopped', '--instance-ids', existing_id)
             aws('ec2', 'start-instances', '--instance-ids', existing_id)
             run('aws', 'ec2', 'wait', 'instance-running', '--instance-ids', existing_id)
+        # ImageTag feeds EC2 user data; changing it replaces the instance, and CloudFront cannot
+        # update a VPC origin attached to a distribution. Set it only for a fresh stack; running
+        # hosts get the new tag through activate() below.
+        image_tag = [] if current else ['--parameters', f'{STACK}:ImageTag={tag}']
         run('npx', 'cdk', 'deploy', '--all', '--require-approval', 'never', *context,
-            '--parameters', f'{STACK}:QdrantHost={qdrant}', '--parameters', f'{STACK}:ImageTag={tag}',
+            '--parameters', f'{STACK}:QdrantHost={qdrant}', *image_tag,
             '--parameters', f'WardrobeControlPlane:SchedulesEnabled={str(config["schedules_enabled"]).lower()}',
+            '--parameters', f'WardrobeControlPlane:SweeperEnabled={str(config["sweeper_enabled"]).lower()}',
             '--outputs-file', 'outputs.json')
         deployed = stack()
         instance_id, repository = output(deployed, 'InstanceId'), output(deployed, 'RepositoryUri')

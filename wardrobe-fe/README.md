@@ -46,6 +46,7 @@ window is Monday to Friday, 08:00–22:00 in Europe/Berlin.
 | `days` | comma-separated lowercase 3-letter days (`mon,tue,wed,thu,fri`) |
 | `from` | opening time, 24-hour `HH:MM` (start-inclusive) |
 | `to` | same-day closing time, 24-hour `HH:MM` (end-exclusive) |
+| `permanently_closed` | optional boolean (default `false`). When `true`, the storefront always shows the availability gate and never opens silently in hours, and the AWS control plane omits the weekday start/stop schedules while keeping the visitor wake and the five-minute sweeper |
 
 `vite build` validates the file and bundles it into the storefront. To change
 opening hours, edit the file and rebuild and redeploy the frontend alongside the

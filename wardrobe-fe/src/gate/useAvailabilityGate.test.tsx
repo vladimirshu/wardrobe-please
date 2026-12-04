@@ -6,15 +6,18 @@ import { checkHealth } from '../lib/api/health'
 import { checkControl } from '../lib/api/control'
 import { isWithinOpeningHours } from './schedule'
 
+const mockSchedule = vi.hoisted(() => ({
+  tz: 'Europe/Berlin',
+  days: ['mon', 'tue', 'wed', 'thu', 'fri'],
+  fromMinutes: 480,
+  toMinutes: 1320,
+  permanentlyClosed: false,
+}))
+
 vi.mock('../lib/api/health', () => ({ checkHealth: vi.fn() }))
 vi.mock('../lib/api/control', () => ({ checkControl: vi.fn() }))
 vi.mock('../config/schedule', () => ({
-  loadSchedule: () => ({
-    tz: 'Europe/Berlin',
-    days: ['mon', 'tue', 'wed', 'thu', 'fri'],
-    fromMinutes: 480,
-    toMinutes: 1320,
-  }),
+  loadSchedule: () => mockSchedule,
 }))
 vi.mock('./schedule', () => ({ isWithinOpeningHours: vi.fn() }))
 
@@ -51,6 +54,7 @@ beforeEach(() => {
   mockedCheckHealth.mockReset()
   mockedCheckControl.mockReset()
   mockedIsWithin.mockReset()
+  mockSchedule.permanentlyClosed = false
 })
 
 afterEach(() => {
@@ -267,5 +271,33 @@ describe('useAvailabilityGate', () => {
     act(() => result.current.startDemo())
     await flush()
     expect(mockedCheckControl).toHaveBeenCalledTimes(1)
+  })
+
+  it('routes through control even in hours when permanently closed', async () => {
+    mockSchedule.permanentlyClosed = true
+    mockedIsWithin.mockReturnValue(true)
+    mockedCheckControl.mockResolvedValue({ state: 'UP' })
+
+    const { result } = renderHook(() => useAvailabilityGate())
+    await flush()
+
+    expect(mockedCheckHealth).not.toHaveBeenCalled()
+    expect(mockedCheckControl).toHaveBeenCalledTimes(1)
+    expect(result.current.phase).toBe('healthy')
+  })
+
+  it('re-checks readiness through control when permanently closed after a failure', async () => {
+    mockSchedule.permanentlyClosed = true
+    mockedIsWithin.mockReturnValue(true)
+    mockedCheckHealth.mockResolvedValue('healthy')
+    mockedCheckControl.mockResolvedValue({ state: 'UP' })
+
+    const { result } = renderHook(() => useAvailabilityGate())
+    await flush()
+    expect(result.current.phase).toBe('healthy')
+
+    await act(async () => { await result.current.reportFailure() })
+    expect(mockedCheckHealth).not.toHaveBeenCalled()
+    expect(mockedCheckControl).toHaveBeenCalledTimes(2)
   })
 })

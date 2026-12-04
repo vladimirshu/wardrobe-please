@@ -1,7 +1,7 @@
 # Wardrobe, Please
 
 ## Project Overview
-An AI-powered clothing discovery demo. Shoppers can describe what they need in their own words, even if they have no specific garment in mind. For example, “I need something warm for a rainy walk, under €100.” They can then refine the results with a follow-up like “Something lighter, please,” or browse the catalog directly.
+An AI-powered clothing discovery demo / side project. Shoppers can describe what they need in their own words, even if they have no specific garment in mind. For example, “I need something warm for a rainy walk, under €100.” They can then refine the results with a follow-up like “Something lighter, please,” or browse the catalog directly.
 
 The assistant interprets the request, retrieves catalog candidates from Qdrant using semantic search and price constraints, and asks the model to select the matches. The storefront shows the interpreted search and product details. The catalog is seeded from CSV.
 

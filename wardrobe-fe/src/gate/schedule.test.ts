@@ -49,6 +49,19 @@ describe('schedule parsing', () => {
     expect(parseTime('22:00')).toBe(1320)
     expect(parseTime('bad')).toBeNull()
   })
+
+  it('defaults permanently_closed to false', () => {
+    expect(config().permanentlyClosed).toBe(false)
+  })
+
+  it('reads permanently_closed when true', () => {
+    const result = parseSchedule({ tz: 'Europe/Berlin', days: 'mon', from: '08:00', to: '22:00', permanently_closed: true })
+    expect(result.ok && result.config.permanentlyClosed).toBe(true)
+  })
+
+  it('rejects a non-boolean permanently_closed', () => {
+    expect(parseSchedule({ tz: 'Europe/Berlin', days: 'mon', from: '08:00', to: '22:00', permanently_closed: 'yes' }).ok).toBe(false)
+  })
 })
 
 describe('opening window', () => {

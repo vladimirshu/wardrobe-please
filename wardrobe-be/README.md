@@ -34,8 +34,8 @@ Size is an optional interpretation field. Positive/negative queries use one embe
 batch. External MCP invocations have their own client identity and existing admission
 limits; storefront callbacks do not charge the same search twice.
 
-See [architecture](../docs/architecture.md#provider-managed-mcp-search-implemented-disabled-by-default)
-and [verification/rollout](openspec/changes/latency-first-mcp-catalog-search/verification.md).
+See [architecture](../docs/architecture.md) and
+[verification/rollout](openspec/changes/latency-first-mcp-catalog-search/verification.md).
 To roll back search orchestration, set `ECOM_MCP_STOREFRONT=false` and restart; disabling
 `ECOM_MCP_ENABLED` also removes the endpoint. Keep direct-search artifacts/configuration.
 

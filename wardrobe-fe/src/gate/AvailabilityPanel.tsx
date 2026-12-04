@@ -41,7 +41,8 @@ export function AvailabilityPanel() {
   const [elapsed, setElapsed] = useState(0)
   const sectionRef = useRef<HTMLElement | null>(null)
 
-  const hours = useMemo(() => openingHoursLabel(loadSchedule()), [])
+  const schedule = useMemo(() => loadSchedule(), [])
+  const hours = useMemo(() => openingHoursLabel(schedule), [schedule])
 
   const isStarting = gate.phase === 'waking'
   const isStuck = gate.phase === 'stuck'
@@ -81,7 +82,7 @@ export function AvailabilityPanel() {
         <div>
           <h2 className="font-serif text-lg text-ink">{title}</h2>
           <p className="mt-1 text-sm text-ink">{body}</p>
-          {hours && (
+          {!schedule.permanentlyClosed && (
             <p className="mt-2 text-xs text-ink">
               Opening hours: {hours.days} {hours.from}–{hours.to}
               {hours.endsNextDay ? ' the next day' : ''} (your time)

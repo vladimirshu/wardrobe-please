@@ -14,5 +14,6 @@ it('uses the application schedule even when legacy environment variables are set
     days: ['mon', 'tue', 'wed', 'thu', 'fri'],
     fromMinutes: 480,
     toMinutes: 1320,
+    permanentlyClosed: false,
   })
 })

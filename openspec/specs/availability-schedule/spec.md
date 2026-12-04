@@ -1,7 +1,7 @@
 # availability-schedule Specification
 
 ## Purpose
-Define shared opening hours, weekday scheduling, off-hours shutdown and deployment-controlled enablement.
+Define shared opening hours, weekday scheduling, off-hours shutdown, deployment-controlled enablement and permanently-closed mode.
 
 ## Verification status
 Synced from the implemented change on 2026-11-24 at the owner's request. Live
@@ -11,7 +11,7 @@ and [verification record](../../changes/archive/2026-11-24-aws-control-plane/ver
 
 ## Requirements
 ### Requirement: Weekday opening window
-The system SHALL start the backend instance on the configured opening days at the configured opening time and stop it on those same configured opening days at the configured closing time. The checked-in application configuration SHALL provide the IANA time zone so both schedules follow daylight-saving changes. The current configuration opens Monday to Friday at 08:00 and closes Monday to Friday at 22:00 in Europe/Berlin. Neither recurring start nor recurring stop SHALL run on Saturday or Sunday; the backend SHALL stay stopped by default at weekends, while visitor-triggered wake remains available.
+The system SHALL start the backend instance on the configured opening days at the configured opening time and stop it on those same configured opening days at the configured closing time. The checked-in application configuration SHALL provide the IANA time zone so both schedules follow daylight-saving changes. The current configuration opens Monday to Friday at 08:00 and closes Monday to Friday at 22:00 in Europe/Berlin. Neither recurring start nor recurring stop SHALL run on Saturday or Sunday; the backend SHALL stay stopped by default at weekends, while visitor-triggered wake remains available. When the shared configuration marks the service permanently closed, the recurring start and stop schedules SHALL NOT run at all, and the backend SHALL stay stopped by default while visitor-triggered wake remains available.
 
 #### Scenario: Weekday morning
 - **WHEN** it is 08:00 on a Wednesday in the configured zone
@@ -28,6 +28,10 @@ The system SHALL start the backend instance on the configured opening days at th
 #### Scenario: Missing time zone
 - **WHEN** the stack is deployed with a missing or invalid IANA time zone in the application configuration
 - **THEN** the deployment fails with a clear message
+
+#### Scenario: Permanently closed weekday
+- **WHEN** the configuration marks the service permanently closed and it is 08:00 on a Wednesday in the configured zone
+- **THEN** no schedule starts the instance, and it stays stopped until a visitor explicitly starts it
 
 ### Requirement: Twenty-minute off-hours session
 When the instance is running outside the opening window, the system SHALL stop it once it has been running for at least 20 minutes, checking at least every 5 minutes. The opening window used by this check SHALL be the same configuration as the schedules.
@@ -74,18 +78,66 @@ The frontend build, schedules and sweeper SHALL derive the opening days, times a
 The full deployment SHALL read `schedules_enabled` from its JSON configuration,
 default to true when omitted, reject non-boolean values, and explicitly apply it
 to the control stack's `SchedulesEnabled` parameter on every deployment. The setting
-SHALL control all three schedules and SHALL be independent of `stop_after_deploy`.
-Fresh direct CDK deployments SHALL also default to enabled schedules.
+SHALL control only the weekday start and weekday stop schedules and SHALL be
+independent of `stop_after_deploy` and of the sweeper. Fresh direct CDK deployments
+SHALL also default to enabled schedules.
 
 #### Scenario: Default enablement
 - **WHEN** deployment config omits `schedules_enabled`
-- **THEN** deployment explicitly enables weekday start, weekday stop and the sweeper
+- **THEN** deployment explicitly enables weekday start and weekday stop
 
 #### Scenario: Deliberate disablement
 - **WHEN** deployment config sets `schedules_enabled` to false
-- **THEN** deployment explicitly disables all three schedules, including on an existing stack
+- **THEN** deployment explicitly disables weekday start and weekday stop, including on an existing stack
 
 #### Scenario: Invalid value
 - **WHEN** deployment config contains a string instead of a boolean for `schedules_enabled`
 - **THEN** deployment fails before any AWS operation
+
+### Requirement: Deployment-configured sweeper enablement
+The full deployment SHALL read `sweeper_enabled` from its JSON configuration,
+default to true when omitted, reject non-boolean values, and explicitly apply it
+to the control stack's `SweeperEnabled` parameter on every deployment. The setting
+SHALL control the five-minute sweeper schedule independently of `schedules_enabled`
+and SHALL be independent of `stop_after_deploy`. Fresh direct CDK deployments SHALL
+also default to an enabled sweeper.
+
+#### Scenario: Default enablement
+- **WHEN** deployment config omits `sweeper_enabled`
+- **THEN** deployment explicitly enables the five-minute sweeper
+
+#### Scenario: Sweeper on while schedules off
+- **WHEN** deployment config sets `schedules_enabled` to false and `sweeper_enabled` to true
+- **THEN** weekday start and stop are disabled while the five-minute sweeper remains enabled
+
+#### Scenario: Deliberate disablement
+- **WHEN** deployment config sets `sweeper_enabled` to false
+- **THEN** deployment explicitly disables the five-minute sweeper, including on an existing stack
+
+#### Scenario: Invalid value
+- **WHEN** deployment config contains a string instead of a boolean for `sweeper_enabled`
+- **THEN** deployment fails before any AWS operation
+
+### Requirement: Permanently closed mode
+The shared checked-in configuration SHALL support an optional boolean `permanently_closed` that defaults to false. When it is true, the storefront SHALL treat the service as closed at all times and SHALL NOT open silently inside the opening window; it SHALL open only after a visitor's explicit start request through the wake endpoint. The wake endpoint SHALL keep its existing behavior and SHALL still start the instance. The off-hours sweeper SHALL still stop a woken instance once it has run for at least 20 minutes. A non-boolean `permanently_closed` value SHALL fail validation.
+
+#### Scenario: Default behavior
+- **WHEN** the configuration omits `permanently_closed`
+- **THEN** the service behaves as if it were false and keeps the ordinary weekday opening window
+
+#### Scenario: Storefront stays closed in hours
+- **WHEN** `permanently_closed` is true and the time is inside the normal opening window
+- **THEN** the storefront shows the availability gate instead of opening silently
+
+#### Scenario: Explicit start still wakes the instance
+- **WHEN** `permanently_closed` is true and a visitor requests the demo
+- **THEN** the wake endpoint starts the instance and the storefront opens once it reports UP
+
+#### Scenario: Woken session is swept off
+- **WHEN** `permanently_closed` is true and a woken instance has run for at least 20 minutes
+- **THEN** the sweeper stops it, just as it would outside the opening window
+
+#### Scenario: Invalid value
+- **WHEN** the configuration contains a non-boolean `permanently_closed`
+- **THEN** validation fails with a clear message and the build or deployment stops
 

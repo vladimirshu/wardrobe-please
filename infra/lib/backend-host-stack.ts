@@ -5,6 +5,7 @@ import {
     Stack,
     StackProps,
     Tags,
+    Validations,
     aws_cloudfront as cloudfront,
     custom_resources as cr,
     aws_ec2 as ec2,
@@ -27,6 +28,12 @@ export class BackendHostStack extends Stack {
         const instanceTypeParameter = new CfnParameter(this, 'InstanceType', {
             default: 't4g.micro',
             allowedValues: ['t4g.micro', 't4g.small'],
+        });
+        // Pinned AL2023 arm64 AMI. The SSM "latest" alias re-resolved on every deploy, which replaced
+        // the instance and broke the CloudFront VPC origin that references it. Bump deliberately.
+        const imageId = new CfnParameter(this, 'HostImageId', {
+            type: 'AWS::EC2::Image::Id',
+            default: 'ami-064886d3da0daadcc',
         });
         const imageTag = new CfnParameter(this, 'ImageTag', {
             default: 'initial',
@@ -59,7 +66,7 @@ export class BackendHostStack extends Stack {
             securityGroup: originSecurityGroup,
             role,
             instanceType: new ec2.InstanceType(instanceTypeParameter.valueAsString),
-            machineImage: ec2.MachineImage.latestAmazonLinux2023({cpuType: ec2.AmazonLinuxCpuType.ARM_64}),
+            machineImage: ec2.MachineImage.genericLinux({[this.region]: imageId.valueAsString}),
             requireImdsv2: true,
             associatePublicIpAddress: false,
             userData,
@@ -74,6 +81,10 @@ export class BackendHostStack extends Stack {
         });
         // Host-only credential retrieval; application containers do not need IMDS access.
         const cfnHost = host.node.defaultChild as ec2.CfnInstance;
+        Validations.of(cfnHost).acknowledge({
+            id: 'CloudFormation-Validate::W9010',
+            reason: 'The AMI is a deliberate, parameterized pin; the SSM latest alias would replace the instance.',
+        });
         cfnHost.addPropertyOverride('MetadataOptions.HttpPutResponseHopLimit', 1);
         cfnHost.addPropertyOverride('MetadataOptions.HttpTokens', 'required');
         cfnHost.addPropertyOverride('CreditSpecification.CPUCredits', 'standard');
@@ -184,7 +195,6 @@ export class BackendHostStack extends Stack {
         if (email) {
             new budgets.CfnBudget(this, 'MonthlyBudget', {
                 budget: {
-                    budgetName: 'wardrobe-monthly',
                     budgetType: 'COST',
                     timeUnit: 'MONTHLY',
                     budgetLimit: {amount: Number(this.node.tryGetContext('budgetUsd') ?? 8), unit: 'USD'},

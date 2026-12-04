@@ -17,6 +17,7 @@ export interface ScheduleConfig {
   days: DayName[]
   fromMinutes: number
   toMinutes: number
+  permanentlyClosed: boolean
 }
 
 export type ScheduleResult = { ok: true; config: ScheduleConfig } | { ok: false; error: string }
@@ -50,6 +51,7 @@ export function parseSchedule(input: {
   days?: string
   from?: string
   to?: string
+  permanently_closed?: unknown
 }): ScheduleResult {
   const tz = input.tz?.trim()
   if (!tz || !isValidTimeZone(tz)) {
@@ -69,7 +71,11 @@ export function parseSchedule(input: {
   if (!days.every((day): day is DayName => day !== null) || new Set(days).size !== days.length) {
     return { ok: false, error: 'Opening days must be a comma-separated list of distinct days (mon–sun)' }
   }
-  return { ok: true, config: { tz, days, fromMinutes, toMinutes } }
+  const permanentlyClosed = input.permanently_closed ?? false
+  if (typeof permanentlyClosed !== 'boolean') {
+    return { ok: false, error: 'permanently_closed must be a boolean' }
+  }
+  return { ok: true, config: { tz, days, fromMinutes, toMinutes, permanentlyClosed } }
 }
 
 export interface ZonedParts {

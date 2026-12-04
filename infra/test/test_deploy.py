@@ -71,7 +71,7 @@ class DeployTest(unittest.TestCase):
         self.assertNotIn('--with-decryption', json.dumps(sent))
         self.assertNotIn('get-parameters', json.dumps(sent))
 
-    def exercise_deploy(self, fresh=False, failure=False, stop=True, schedules=None):
+    def exercise_deploy(self, fresh=False, failure=False, stop=True, schedules=None, sweeper=None):
         events = []
         current = {'Parameters': [{'ParameterKey': 'QdrantHost', 'ParameterValue': 'q.example.com'}],
                    'Outputs': [{'OutputKey': 'InstanceId', 'OutputValue': 'i-host'},
@@ -82,9 +82,11 @@ class DeployTest(unittest.TestCase):
                       'stop_after_deploy': stop}
             if schedules is not None:
                 config['schedules_enabled'] = schedules
+            if sweeper is not None:
+                config['sweeper_enabled'] = sweeper
             (root / 'deploy.config.example.json').write_text(json.dumps({
                 'profile': 'wardrobe', 'account_id': '708564192046', 'region': 'eu-central-1', 'budget_usd': 8,
-                'schedules_enabled': True}))
+                'schedules_enabled': True, 'sweeper_enabled': True}))
             (root / 'config.json').write_text(json.dumps(config))
             (root / '.deploy-image-tag').write_text('release-test')
 
@@ -165,6 +167,17 @@ class DeployTest(unittest.TestCase):
     def test_schedule_setting_rejects_string_booleans(self):
         with self.assertRaisesRegex(RuntimeError, 'schedules_enabled'):
             self.exercise_deploy(schedules='false')
+
+    def test_sweeper_setting_is_explicit_on_every_deploy(self):
+        for setting, expected in [(None, 'true'), (True, 'true'), (False, 'false')]:
+            with self.subTest(setting=setting):
+                events = self.exercise_deploy(sweeper=setting)
+                command = next(e for e in events if e[:3] == ('npx', 'cdk', 'deploy'))
+                self.assertIn(f'WardrobeControlPlane:SweeperEnabled={expected}', command)
+
+    def test_sweeper_setting_rejects_string_booleans(self):
+        with self.assertRaisesRegex(RuntimeError, 'sweeper_enabled'):
+            self.exercise_deploy(sweeper='false')
 
     def test_binding_failure_stops_host_and_skips_spa(self):
         events = self.exercise_deploy(failure='binding')

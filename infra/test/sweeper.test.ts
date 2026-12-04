@@ -53,3 +53,13 @@ test('sweeper stops only running off-hours hosts at >=20 minutes, regardless of 
     assert.equal(commands.some(c => c instanceof StopInstancesCommand), stop, `${now}: ${minutes} ${state}`);
   }
 });
+
+test('permanently_closed keeps the service closed and rejects non-boolean values', () => {
+  const closed = validateOpeningHours({ tz: 'UTC', days: 'mon,tue,wed,thu,fri', from: '08:00', to: '22:00', permanently_closed: true });
+  assert.equal(closed.permanently_closed, true);
+  assert.equal(isOpen(new Date('2026-11-23T08:00:00Z'), closed), false);
+  const open = validateOpeningHours({ tz: 'UTC', days: 'mon,tue,wed,thu,fri', from: '08:00', to: '22:00' });
+  assert.equal(open.permanently_closed, false);
+  assert.equal(isOpen(new Date('2026-11-23T08:00:00Z'), open), true);
+  assert.throws(() => validateOpeningHours({ tz: 'UTC', days: 'mon', from: '08:00', to: '22:00', permanently_closed: 'yes' }));
+});

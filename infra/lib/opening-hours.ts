@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export interface OpeningHours { tz: string; days: string; from: string; to: string }
+export interface OpeningHours { tz: string; days: string; from: string; to: string; permanently_closed: boolean }
 const weekdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 export function validateOpeningHours(value: unknown): OpeningHours {
@@ -20,7 +20,11 @@ export function validateOpeningHours(value: unknown): OpeningHours {
       || !time.test(config.from) || !time.test(config.to) || config.from >= config.to) {
     throw new Error('Opening hours require HH:mm times with from < to on the same day');
   }
-  return { tz: config.tz, days: config.days, from: config.from, to: config.to };
+  if (config.permanently_closed !== undefined && typeof config.permanently_closed !== 'boolean') {
+    throw new Error('Opening hours require a boolean permanently_closed');
+  }
+  return { tz: config.tz, days: config.days, from: config.from, to: config.to,
+    permanently_closed: config.permanently_closed === true };
 }
 
 export function readOpeningHours(): OpeningHours {
@@ -34,6 +38,7 @@ export function scheduleCron(config: OpeningHours, boundary: 'from' | 'to'): str
 }
 
 export function isOpen(now: Date, config: OpeningHours): boolean {
+  if (config.permanently_closed) return false;
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: config.tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(now);

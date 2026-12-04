@@ -19,6 +19,7 @@ test('control plane is private, ARM64, outside VPC with scoped roles and enabled
   t.hasResourceProperties('AWS::Scheduler::Schedule', { ScheduleExpression: 'rate(5 minutes)' });
   const json = t.toJSON();
   assert.equal(json.Parameters.SchedulesEnabled.Default, 'true');
+  assert.equal(json.Parameters.SweeperEnabled.Default, 'true');
   const statements = Object.values(t.findResources('AWS::IAM::Policy')).flatMap((r: any) => r.Properties.PolicyDocument.Statement);
   for (const action of ['ec2:StartInstances', 'ec2:StopInstances']) {
     const matching = statements.filter(s => JSON.stringify(s.Action).includes(action));
@@ -42,4 +43,31 @@ test('control plane is private, ARM64, outside VPC with scoped roles and enabled
   t.hasResourceProperties('AWS::Lambda::Permission', { Action: 'lambda:InvokeFunction', InvokedViaFunctionUrl: true });
   t.hasResourceProperties('AWS::Lambda::Permission', { Action: 'lambda:InvokeFunctionUrl', FunctionUrlAuthType: 'AWS_IAM' });
   assert.ok(JSON.stringify(json.Outputs).includes('WardrobeControlFunctionUrl'));
+});
+
+test('permanently_closed omits the weekday start/stop schedules and keeps the sweeper', () => {
+  const t = Template.fromStack(new ControlPlaneStack(new App(), 'TestClosed', {
+    env: { account: '708564192046', region: 'eu-central-1' },
+    openingHours: { tz: 'Europe/Berlin', days: 'mon,tue,wed,thu,fri', from: '08:00', to: '22:00', permanently_closed: true },
+  }));
+  t.resourceCountIs('AWS::Scheduler::Schedule', 1);
+  t.hasResourceProperties('AWS::Scheduler::Schedule', { ScheduleExpression: 'rate(5 minutes)' });
+  assert.doesNotMatch(JSON.stringify(t.toJSON()), /cron\(/);
+});
+
+test('sweeper enablement is decoupled from the weekday schedules', () => {
+  const t = Template.fromStack(new ControlPlaneStack(new App(), 'TestSweeper', {
+    env: { account: '708564192046', region: 'eu-central-1' },
+  }));
+  const json = t.toJSON();
+  assert.equal(json.Parameters.SweeperEnabled.Default, 'true');
+  const schedules = Object.values(json.Resources).filter(
+    (r: any) => r.Type === 'AWS::Scheduler::Schedule') as any[];
+  const sweep = schedules.find((r: any) => r.Properties.ScheduleExpression === 'rate(5 minutes)');
+  assert.ok(sweep, 'sweeper schedule exists');
+  assert.match(JSON.stringify(sweep.Properties.State), /SweeperActive/);
+  const cron = schedules.filter((r: any) => r.Properties.ScheduleExpression.startsWith('cron(')) as any[];
+  assert.equal(cron.length, 2);
+  for (const c of cron) assert.match(JSON.stringify(c.Properties.State), /SchedulesActive/);
+  assert.doesNotMatch(JSON.stringify(cron.map((c: any) => c.Properties.State)), /SweeperActive/);
 });

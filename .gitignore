@@ -15,3 +15,6 @@
 
 ### Root-level Java analysis artifacts ###
 /*.class
+
+### Project state ###
+PROJECT_STATE.md

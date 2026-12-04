@@ -60,8 +60,9 @@ $8 USD/month, and stop EC2 after verification. Empty `qdrant_host` reuses the
 existing stack's `QdrantHost` parameter; for a new stack, set the DNS hostname
 without scheme/path. `stop_after_deploy: false` explicitly leaves the service
 running; without scheduling, continuous operation exceeds the current budget estimate.
-`schedules_enabled` defaults to true and controls weekday start/stop plus the
-five-minute sweeper. It is independent of `stop_after_deploy`: that setting stops
+`schedules_enabled` defaults to true and controls only the weekday start/stop
+schedules. `sweeper_enabled` defaults to true and controls the five-minute sweeper
+independently. Both are independent of `stop_after_deploy`: that setting stops
 the host immediately after deployment, whereas enabled schedules act at their next
 trigger and do not immediately align EC2 with the opening window.
 No API keys belong in this file. The existing two SecureStrings remain prerequisites.
@@ -172,8 +173,9 @@ Push a unique immutable image tag for every release. Keep the prior tag/digest
 before pushing: ECR retains only three images, so older rollback images may expire.
 On the host (Session Manager), change only `tag` in `/etc/wardrobe/config.json`
 using Python/JSON, then run `systemctl restart wardrobe-backend`. This config
-persists across stop/start. Update the CDK `ImageTag` parameter as well before any
-future instance replacement; EC2 user-data changes do not reconfigure a running host.
+persists across stop/start. `deploy.sh` sets the CDK `ImageTag` parameter only for a
+fresh stack, because changing it replaces the instance and CloudFront cannot update an
+attached VPC origin. Do not pass `ImageTag` to `cdk deploy` on an existing stack.
 Rollback changes `tag` to the prior retained version and restarts the same service.
 Retain the separate historical Java 17 artifact/image if a runtime rollback is needed.
 
@@ -244,11 +246,14 @@ stack deletion; delete retained images/repository deliberately only when retired
 functions run outside a VPC; they have describe plus instance-scoped start (control)
 or stop (sweeper) permission and one-week log retention. DescribeInstances requires
 `Resource: *`. No SSM/secret, public-IP or analytics-table permissions are present.
-All three Scheduler resources follow `schedules_enabled` in `deploy.config.json`,
-defaulting to true when omitted. The wrapper validates a JSON boolean and explicitly
-passes `WardrobeControlPlane:SchedulesEnabled` on every deployment, overriding any
-previous stack parameter value. Direct fresh CDK deployments also default true.
-Set `schedules_enabled: false` for a deliberately disabled deployment.
+The weekday start/stop schedules follow `schedules_enabled` and the five-minute
+sweeper follows `sweeper_enabled`, both in `deploy.config.json`, each defaulting to
+true when omitted. The wrapper validates both as JSON booleans and explicitly passes
+`WardrobeControlPlane:SchedulesEnabled` and `WardrobeControlPlane:SweeperEnabled` on
+every deployment, overriding any previous stack parameter value. Direct fresh CDK
+deployments also default both to true. Set `schedules_enabled: false` to disable the
+weekday schedules while keeping the sweeper, or set both flags to false to disable
+everything.
 
 After deploying the host, deploy control independently if not using the wrapper:
 
@@ -304,9 +309,12 @@ aws ec2 start-instances --profile wardrobe --region eu-central-1 --instance-ids 
 aws ec2 stop-instances --profile wardrobe --region eu-central-1 --instance-ids INSTANCE_ID
 ```
 
-Edit `wardrobe-fe/src/config/opening-hours.json` to change days, times or zone.
+Edit `wardrobe-fe/src/config/opening-hours.json` to change days, times, zone or the
+optional `permanently_closed` flag (a boolean, default false).
 Use unique comma-separated lowercase days, an IANA zone and same-day HH:mm times
-with `from < to`. CDK fails synthesis for invalid settings. Rebuild and redeploy
+with `from < to`. CDK fails synthesis for invalid settings. Setting
+`permanently_closed` to true omits the weekday start/stop schedules while keeping
+the visitor wake and the five-minute sweeper. Rebuild and redeploy
 both the frontend and control stack together; the JSON is read at synthesis and
 serialized into the sweeper environment. Current start/stop are Mon–Fri 08:00/22:00
 Europe/Berlin; the interval includes 08:00 and excludes 22:00. Neither start nor
@@ -392,7 +400,7 @@ outputs. Bind and publish from the repository root:
 
 ```bash
 AWS_PROFILE=wardrobe AWS_REGION=eu-central-1 bash infra/bind-control.sh DISTRIBUTION_ID
-AWS_PROFILE=wardrobe AWS_REGION=eu-central-1 bash infra/deploy-spa.sh
+bash infra/deploy-spa.sh
 ```
 
 The bind helper prints a diff and deploys only control without an interactive CDK

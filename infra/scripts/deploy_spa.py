@@ -1,14 +1,33 @@
 """Build and upload the SPA to the stack-owned bucket. No AWS SDK or secrets."""
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+CONFIG = ROOT / 'infra' / 'deploy.config.json'
+
+
+def load_aws_env():
+    """Take the AWS profile and region from deploy.config.json."""
+    if not CONFIG.is_file():
+        raise RuntimeError(f'Missing {CONFIG}; copy deploy.config.example.json first.')
+    config = json.loads(CONFIG.read_text())
+    env = dict(os.environ)
+    for key, name in (('profile', 'AWS_PROFILE'), ('region', 'AWS_REGION')):
+        if not config.get(key):
+            raise RuntimeError(f'Set "{key}" in deploy.config.json.')
+        env[name] = config[key]
+    env['AWS_DEFAULT_REGION'] = env['AWS_REGION']
+    return env
+
+
+ENV = load_aws_env()
 
 
 def run(*args, capture=False, cwd=None):
-    result = subprocess.run(args, cwd=cwd, check=True, text=True,
+    result = subprocess.run(args, cwd=cwd, env=ENV, check=True, text=True,
                             stdout=subprocess.PIPE if capture else None)
     return result.stdout if capture else None
 

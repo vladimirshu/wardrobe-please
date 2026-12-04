@@ -123,7 +123,7 @@ export function useAvailabilityGate(): AvailabilityGate {
       if (lifecycle.signal.aborted) return
       if (devOverride) {
         setGatePhase(devOverride)
-      } else if (isWithinOpeningHours(new Date(), schedule)) {
+      } else if (!schedule.permanentlyClosed && isWithinOpeningHours(new Date(), schedule)) {
         const request = probe('health')
         const ready = await request.result
         if (lifecycle.signal.aborted || request.controller.signal.aborted) return
@@ -150,14 +150,14 @@ export function useAvailabilityGate(): AvailabilityGate {
 
   const ensureReady = useCallback(async (): Promise<boolean> => {
     if (phaseRef.current !== 'healthy') return false
-    if (!isWithinOpeningHours(new Date(), schedule)) return recheck(probe('control'))
+    if (schedule.permanentlyClosed || !isWithinOpeningHours(new Date(), schedule)) return recheck(probe('control'))
     const pending = probeRef.current
     return pending ? recheck(pending) : true
   }, [probe, recheck, schedule])
 
   const reportFailure = useCallback(async (): Promise<void> => {
     if (phaseRef.current !== 'healthy') return
-    const kind = isWithinOpeningHours(new Date(), schedule) ? 'health' : 'control'
+    const kind = (schedule.permanentlyClosed || !isWithinOpeningHours(new Date(), schedule)) ? 'control' : 'health'
     await recheck(probeRef.current?.kind === 'control' ? probeRef.current : probe(kind))
   }, [probe, recheck, schedule])
 
