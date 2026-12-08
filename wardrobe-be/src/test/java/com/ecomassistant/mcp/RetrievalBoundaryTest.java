@@ -58,10 +58,12 @@ class RetrievalBoundaryTest {
         var unknown = Document.builder().text("jacket").metadata(Map.of("sizeTokens", List.of("M"), "description", "warm jacket")).build();
         assertThatThrownBy(() -> ExactConstraints.verify(search, unknown)).isInstanceOf(com.ecomassistant.exception.IllegalAssistantResponseException.class);
     }
-    @Test void storefrontCannotBeEnabledWithoutEndpointAndPublicHttpsUrl() {
-        assertThatThrownBy(() -> new McpProperties(false, true, "", "", 1200, Map.of()))
+    @Test void searchRequiresAPublicHttpsCallbackUrlForTheMcpEndpoint() {
+        assertThatThrownBy(() -> new McpProperties("", "", 1200, Map.of()))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new McpProperties(true, true, "http://localhost/api/v1/mcp", "", 1200, Map.of()))
+        assertThatThrownBy(() -> new McpProperties("http://localhost/api/v1/mcp", "", 1200, Map.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new McpProperties("https://catalog.test/other", "", 1200, Map.of()))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

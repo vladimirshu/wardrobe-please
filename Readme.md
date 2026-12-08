@@ -38,9 +38,11 @@ backend, the frontend (served by nginx), and Qdrant.
 ### Full stack with Docker Compose
 
 ```bash
-cp .env.example .env   # then set OPENAI_API_KEY
+cp .env.example .env   # then set OPENAI_API_KEY and ECOM_MCP_PUBLIC_URL
 docker compose up --build
 ```
+
+Search needs `ECOM_MCP_PUBLIC_URL`: OpenAI calls the backend's MCP tool at `/api/v1/mcp`, so the backend must be reachable over HTTPS. For local runs, start an HTTPS tunnel to port 8080 and use its URL ending in `/api/v1/mcp`. The backend does not start without this value.
 
 Compose uses `wardrobe-please` as its project name. If you previously ran the stack as `ecom-assistant`, use `docker compose -p ecom-assistant up --build` to reuse its existing Qdrant volume.
 
@@ -60,7 +62,7 @@ swap. See [runtime memory and direct/IDE instructions](wardrobe-be/README.md#run
 
 ```bash
 docker compose up -d qdrant                     # vector DB only
-cd wardrobe-be && OPENAI_API_KEY=... ./gradlew bootRun   # API on http://localhost:8080
+cd wardrobe-be && OPENAI_API_KEY=... ECOM_MCP_PUBLIC_URL=https://<tunnel-host>/api/v1/mcp ./gradlew bootRun   # API on http://localhost:8080
 cd wardrobe-fe && npm install && npm run dev   # storefront on http://localhost:3000
 ```
 
@@ -86,6 +88,7 @@ QDRANT_PORT=6334 \
 QDRANT_USE_TLS=true \
 QDRANT_API_KEY=... \
 OPENAI_API_KEY=... \
+ECOM_MCP_PUBLIC_URL=https://<tunnel-host>/api/v1/mcp \
 ./gradlew bootRun
 ```
 

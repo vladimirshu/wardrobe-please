@@ -8,26 +8,33 @@ For offline verification against local Testcontainers Qdrant, use
 `QDRANT_USE_TLS=false QDRANT_API_KEY= ./gradlew test --offline` so an inherited
 cloud TLS setting cannot affect local fixtures.
 
-## Optional provider-managed MCP search
+## Provider-managed MCP search
 
-The same backend can serve MCP at `/api/v1/mcp` and use it from one OpenAI Responses
-request. It is implemented locally and **disabled by default pending live acceptance**.
-There is no separate MCP service or test-server deployment.
+Every storefront search is one OpenAI Responses request. The model interprets the message,
+calls the backend's `search_catalog` MCP tool once, and selects SKUs from the candidates.
+There is no direct (two-call) search mode and no flag to switch modes.
+
+The MCP server is the Spring AI MCP server starter (`spring-ai-starter-mcp-server-webmvc`)
+in `STATELESS` mode at `/api/v1/mcp`: Streamable HTTP with JSON responses, no sessions or
+SSE streams. The tool is the `@McpTool` method in `CatalogSearchTool`.
+`McpEndpointFilter` authenticates callers in front of it. There is no separate MCP service.
 
 | Property | Default | Meaning |
 |---|---|---|
-| `ecom.mcp.enabled` | `false` | Expose authenticated read-only MCP endpoint |
-| `ecom.mcp.storefront` | `false` | Use Responses/MCP for storefront search; requires enabled endpoint and OpenAI |
-| `ecom.mcp.public-url` | empty | Public HTTPS URL ending in `/api/v1/mcp` |
+| `ecom.mcp.public-url` | **required** (`ECOM_MCP_PUBLIC_URL`) | Public HTTPS URL ending in `/api/v1/mcp`; the provider calls it back. The app does not start without it |
 | `ecom.mcp.max-output-tokens` | `1200` | Total Responses output cap including reasoning |
 | `ecom.mcp.responses-url` | OpenAI `/v1/responses` | Provider endpoint; override only for isolated tests |
 | `ecom.mcp.clients.<identity>` | none | Optional external MCP bearer secret, at least 32 characters; inject as a secret |
+| `spring.ai.mcp.server.*` | see `application.yml` | Spring AI MCP server settings; keep `protocol: STATELESS` and the endpoint path |
 
-For storefront use, the backend creates an opaque per-search bearer token; no static
-MCP secret is needed. OpenAI uses the token for discovery and one retrieval. The
-backend checks the final analysis and selected SKUs against its own recorded tool
-result. Calls share the 25-second deadline; the Responses send has no retries,
-redirects or follow-ups. Failed MCP searches return errors without automatic fallback.
+The backend creates an opaque per-search bearer token; no static MCP secret is needed for the
+storefront. OpenAI uses the token for discovery and one retrieval. The backend checks the final
+analysis and selected SKUs against its own recorded tool result. Calls share the 25-second
+deadline; the Responses send has no retries, redirects or follow-ups. A failed search returns an
+error; there is no fallback.
+
+For local development the provider cannot reach `localhost`: set `ECOM_MCP_PUBLIC_URL` to an HTTPS
+tunnel that forwards `/api/v1/mcp` to the backend.
 
 Catalog startup upgrades size payload/index automatically and verifies readiness.
 Size is an optional interpretation field. Positive/negative queries use one embedding
@@ -36,24 +43,12 @@ limits; storefront callbacks do not charge the same search twice.
 
 See [architecture](../docs/architecture.md) and
 [verification/rollout](openspec/changes/latency-first-mcp-catalog-search/verification.md).
-To roll back search orchestration, set `ECOM_MCP_STOREFRONT=false` and restart; disabling
-`ECOM_MCP_ENABLED` also removes the endpoint. Keep direct-search artifacts/configuration.
 
 ## Cost controls and operations
 
-In the default direct mode, an admitted search calls the configured chat provider for query analysis. If analysis allows the request and Qdrant returns candidates, a second call selects matching SKUs. Both calls use the same provider; OpenAI GPT-6 Luna is the default.
-Each chat stage can repeat invalid structured output once, subject to the shared search retry allowance below.
-Truncated or refused completions fail the search.
-An allowed search uses the existing OpenAI `text-embedding-3-small` model for Qdrant.
-
-The default build packages OpenAI only. To enable DeepSeek, uncomment
-`implementation("org.springframework.ai:spring-ai-starter-model-deepseek")` in
-`build.gradle.kts`, rebuild the JAR (or Compose image), select
-`spring.ai.model.chat=deepseek`, and supply `DEEPSEEK_API_KEY`. Keep `OPENAI_API_KEY`
-for embeddings with either provider. Selecting DeepSeek without rebuilding fails
-at startup with these instructions. Its adapter API is compile-only in the default
-build; its provider integration tests run only when the runtime is present.
-To return to the default, comment the starter, rebuild, and select `openai`.
+An admitted search makes one OpenAI Responses request (GPT-6 Luna by default) and one
+`text-embedding-3-small` embedding batch inside the permitted catalog retrieval.
+Truncated, refused or invalid provider output fails the search; nothing is replayed.
 
 `product.search` uses programmatic Micrometer timing on both successful and failed
 service calls, retaining the `class`, `method` and `exception` tags. It adds no
@@ -68,14 +63,10 @@ Configure the limits in `application.yml`:
 | `ecom.limits.per-hour` | 20 | accepted searches per client per hour |
 | `ecom.limits.daily-budget` | 300 | accepted searches per UTC day across all clients |
 | `ecom.limits.trusted-proxy-hops` | 1 | trusted `X-Forwarded-For` entries, counted from the right |
-| `spring.ai.openai.chat.max-completion-tokens` | 500 | maximum query-analysis completion tokens per attempt, including reasoning |
-| `spring.ai.openai.chat.timeout` | 15s | model default outside search; search overrides each attempt with min(5s, remaining deadline) |
-| `spring.ai.openai.chat.max-retries` | 0 | required: disable independent chat SDK retries |
+| `spring.ai.openai.chat.max-retries` | 0 | required: disable independent SDK retries |
 | `spring.ai.openai.embedding.max-retries` | 0 | required: disable independent embedding SDK retries |
-| `spring.ai.deepseek.chat.max-tokens` | 500 | DeepSeek query-analysis completion token cap |
-| `ecom.search.product-filter-max-output-tokens` | 300 | SKU selection completion token cap for either provider |
 | `ecom.search.max-results` | 10 | maximum number of selected products returned |
-| `spring.ai.retry.max-attempts` | 0 | required: Spring AI 2.0.2 maps this property to `maxRetries`; 0 means one initial DeepSeek send |
+| `spring.ai.retry.max-attempts` | 0 | required: Spring AI 2.0.2 maps this property to `maxRetries`; 0 means one initial send |
 
 A rejected search returns HTTP 429 with a `Retry-After` header and a body
 `{"code":"RATE_LIMITED"|"DAILY_BUDGET_EXHAUSTED","message":"..."}` (see `openapi.yaml`).
@@ -84,15 +75,15 @@ A rejected search returns HTTP 429 with a `Retry-After` header and a body
 
 `SearchBudgetFilter` starts a monotonic **25-second deadline** before POST search JSON
 binding/validation and admission. All synchronous stages and the conversation-lock wait
-share it. Each chat/embedding attempt gets **min(5 seconds, remaining time)** including
+share it. Each embedding attempt gets **min(5 seconds, remaining time)** including
 connection, headers and the complete response body. Qdrant gets only the remaining
 search deadline. One search permits **three extra downstream attempts total**, shared
-by transient transport retries and the existing one-schema-repeat-per-chat-stage policy.
+by transient embedding and Qdrant retries. The single Responses request has no retries.
 Initial calls to distinct stages do not consume extras; admission runs once.
 
 Search HTTP uses cancellable calls with connection recovery and redirects disabled.
 OpenAI request options carry the dynamic timeout, and HTTP bodies are buffered while
-cancellation remains active. Optional DeepSeek uses a cancellable JDK HTTP future.
+cancellation remains active.
 Qdrant uses a gRPC deadline plus explicit cancellation. The deadline timer also interrupts
 lock/retry waits. Backoff is 100ms, or a valid provider `Retry-After`; a delay that cannot
 fit fails immediately. No new call starts after expiry. HTTP 408/429/500/502/503/504,

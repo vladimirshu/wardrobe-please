@@ -1,28 +1,12 @@
 package com.ecomassistant.config;
 
-import com.ecomassistant.guardrails.QueryAnalysis;
-import com.ecomassistant.guardrails.QueryAnalysisGuardrailAdvisor;
-import com.ecomassistant.guardrails.QueryAnalysisProviderStrategy;
 import com.ecomassistant.memory.ExpiringInMemoryChatMemoryRepository;
-import com.ecomassistant.memory.ValidatedQueryAnalysisMemoryAdvisor;
-import com.ecomassistant.rag.EmptyRetrievalAdvisor;
-import com.ecomassistant.rag.ProductSelection;
-import org.springframework.ai.chat.client.ChatClient;
-import com.ecomassistant.search.BudgetSchemaAdvisor;
-import com.ecomassistant.search.SearchChatModel;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
-import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.chat.prompt.ChatOptions;
-import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.io.ClassPathResource;
 
-import java.io.IOException;
 import java.time.Clock;
 
 @Configuration
@@ -44,57 +28,5 @@ public class AiConfig {
     @Bean
     public ChatMemory chatMemory(ChatMemoryRepository chatMemoryRepository) {
         return MessageWindowChatMemory.builder().maxMessages(MAX_MESSAGES).chatMemoryRepository(chatMemoryRepository).build();
-    }
-
-    @Bean
-    public BudgetSchemaAdvisor queryAnalysisSchemaValidationAdvisor() {
-        return new BudgetSchemaAdvisor(QueryAnalysis.jsonSchema());
-    }
-
-    @Bean
-    public ChatClient queryAnalysisChatClient(ChatModel chatModel, ChatMemory chatMemory,
-            QueryAnalysisProviderStrategy strategy) {
-        var builder = ChatClient.builder(new SearchChatModel(chatModel));
-        strategy.configure(builder, loadSystemInstructions());
-        return builder
-                .defaultAdvisors(queryAnalysisSchemaValidationAdvisor(),
-                        new ValidatedQueryAnalysisMemoryAdvisor(chatMemory, strategy))
-                .build();
-    }
-
-    /**
-     * The single chat client backing the search endpoint. Its advisor chain (outer to
-     * inner) runs query analysis, retrieval, and SKU selection if candidates exist.
-     * Only query analysis uses conversation memory.
-     */
-    @Bean
-    public ChatClient productSearchChatClient(ChatModel chatModel,
-            QueryAnalysisGuardrailAdvisor queryAnalysisGuardrailAdvisor,
-            RetrievalAugmentationAdvisor productSearchRetrievalAdvisor,
-            EmptyRetrievalAdvisor emptyRetrievalAdvisor,
-            @Value("${spring.ai.model.chat}") String provider,
-            @Value("${ecom.search.product-filter-max-output-tokens}") int maxOutputTokens) {
-        ChatOptions.Builder<?> options = switch (provider) {
-            case "openai" -> OpenAiChatOptions.builder()
-                    .maxCompletionTokens(maxOutputTokens).outputSchema(ProductSelection.SCHEMA);
-            case "deepseek" -> DeepSeekOptions.builder(maxOutputTokens);
-            default -> throw new IllegalStateException("Unsupported storefront chat provider: " + provider);
-        };
-        return ChatClient.builder(new SearchChatModel(chatModel))
-                .defaultOptions(options)
-                .defaultAdvisors(queryAnalysisGuardrailAdvisor,
-                        productSearchRetrievalAdvisor,
-                        emptyRetrievalAdvisor,
-                        new BudgetSchemaAdvisor(ProductSelection.SCHEMA, -100))
-                .build();
-    }
-
-    private static String loadSystemInstructions() {
-        try {
-            ClassPathResource resource = new ClassPathResource("prompts/query-analysis.md");
-            return new String(resource.getInputStream().readAllBytes());
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to load system instructions", e);
-        }
     }
 }

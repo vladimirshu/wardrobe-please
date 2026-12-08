@@ -11,7 +11,6 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -19,7 +18,6 @@ import tools.jackson.databind.node.ObjectNode;
 import java.util.*;
 
 @Service
-@ConditionalOnProperty(name = "ecom.mcp.storefront", havingValue = "true")
 public class McpStorefrontSearch {
     private final McpProperties properties;
     private final ResponsesGateway gateway;
@@ -32,9 +30,8 @@ public class McpStorefrontSearch {
     private final String instructions;
     public McpStorefrontSearch(McpProperties properties, ResponsesGateway gateway, SearchLeases leases,
             ChatMemory memory, QueryAnalysisValidator validator, ProductDtoMapper mapper,
-            EcomSearchProperties searchProperties, @Value("${spring.ai.openai.chat.model}") String model,
-            @Value("${spring.ai.model.chat}") String provider) throws java.io.IOException {
-        if (!"openai".equals(provider)) throw new IllegalArgumentException("MCP storefront requires OpenAI chat");
+            EcomSearchProperties searchProperties, @Value("${spring.ai.openai.chat.model}") String model)
+            throws java.io.IOException {
         this.properties = properties; this.gateway = gateway; this.leases = leases; this.memory = memory;
         this.validator = validator; this.mapper = mapper; this.searchProperties = searchProperties; this.model = model;
         try (var input = new ClassPathResource("prompts/mcp-search.md").getInputStream()) {
@@ -69,7 +66,7 @@ public class McpStorefrontSearch {
             JsonNode response = gateway.create(payload, budget);
             JsonNode result = finalResult(response);
             QueryAnalysis analysis;
-            try { analysis = CatalogMcpController.JSON.treeToValue(result.get("analysis"), QueryAnalysis.class); }
+            try { analysis = McpJson.MAPPER.treeToValue(result.get("analysis"), QueryAnalysis.class); }
             catch (RuntimeException ex) { throw SearchLeases.invalid(); }
             var evidence = lease.evidence(analysis.allowed());
             checkTrace(response, evidence);
@@ -101,14 +98,14 @@ public class McpStorefrontSearch {
     }
     private void remember(String id, String message, QueryAnalysis analysis) {
         // Persist only the existing analysis summary, never provider traces, tokens, candidates or selections.
-        memory.add(id, List.of(new UserMessage(message), new AssistantMessage(CatalogMcpController.JSON.writeValueAsString(analysis))));
+        memory.add(id, List.of(new UserMessage(message), new AssistantMessage(McpJson.MAPPER.writeValueAsString(analysis))));
     }
     static JsonNode outputSchema() {
-        ObjectNode schema = CatalogMcpController.JSON.createObjectNode();
+        ObjectNode schema = McpJson.MAPPER.createObjectNode();
         schema.put("type", "object"); schema.put("additionalProperties", false);
         schema.putArray("required").add("analysis").add("skus");
         var props = schema.putObject("properties");
-        props.set("analysis", CatalogMcpController.JSON.readTree(QueryAnalysis.strictJsonSchema()));
+        props.set("analysis", McpJson.MAPPER.readTree(QueryAnalysis.strictJsonSchema()));
         props.putObject("skus").put("type", "array").putObject("items").put("type", "string");
         return schema;
     }
@@ -132,7 +129,7 @@ public class McpStorefrontSearch {
         }
         try {
             if (text == null) throw SearchLeases.invalid();
-            JsonNode result = CatalogMcpController.JSON.readTree(text);
+            JsonNode result = McpJson.MAPPER.readTree(text);
             var schema = com.networknt.schema.SchemaRegistry.withDefaultDialect(com.networknt.schema.SpecificationVersion.DRAFT_2020_12)
                     .getSchema(outputSchema());
             if (!schema.validate(result).isEmpty()) throw SearchLeases.invalid();
@@ -149,7 +146,7 @@ public class McpStorefrontSearch {
                     || !"search_catalog".equals(item.path("name").asString())
                     || !"wardrobe_catalog".equals(item.path("server_label").asString())) throw SearchLeases.invalid();
             try {
-                var args = CatalogMcpController.parseSearch(CatalogMcpController.JSON.readTree(item.path("arguments").asString()));
+                var args = McpJson.MAPPER.readValue(item.path("arguments").asString(), CatalogSearch.class);
                 if (!args.equals(evidence.search())) throw SearchLeases.invalid();
             } catch (RuntimeException ex) { throw SearchLeases.invalid(); }
         }

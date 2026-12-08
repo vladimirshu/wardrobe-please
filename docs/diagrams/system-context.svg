@@ -11,8 +11,8 @@
 <text x="540.0" y="202" text-anchor="middle" font-size="11" fill="#d9e8f7">in scope</text>
 <rect x="810" y="30" width="280" height="72" rx="10" fill="#6b6f76"/>
 <text x="950.0" y="58" text-anchor="middle" font-size="14" font-weight="600" fill="#ffffff">Chat provider</text>
-<text x="950.0" y="77" text-anchor="middle" font-size="11" fill="#e6e8ea">OpenAI · GPT-6 Luna (default)</text>
-<text x="950.0" y="91" text-anchor="middle" font-size="11" fill="#e6e8ea">DeepSeek Flash (opt-in)</text>
+<text x="950.0" y="77" text-anchor="middle" font-size="11" fill="#e6e8ea">OpenAI Responses API · GPT-6 Luna</text>
+<text x="950.0" y="91" text-anchor="middle" font-size="11" fill="#e6e8ea">one request per search</text>
 <rect x="810" y="185" width="280" height="72" rx="10" fill="#6b6f76"/>
 <text x="950.0" y="213" text-anchor="middle" font-size="14" font-weight="600" fill="#ffffff">OpenAI Embeddings</text>
 <text x="950.0" y="232" text-anchor="middle" font-size="11" fill="#e6e8ea">query and negative-example</text>
@@ -23,10 +23,12 @@
 <text x="950.0" y="401" text-anchor="middle" font-size="11" fill="#e6e8ea">local or Qdrant Cloud</text>
 <line x1="182" y1="158" x2="380" y2="150" stroke="#545B64" stroke-width="1.5" marker-end="url(#arr)"/>
 <text x="281" y="138" text-anchor="middle" font-size="11" fill="#333" stroke="#ffffff" stroke-width="3" paint-order="stroke">describes clothing, browses catalog</text>
-<line x1="700" y1="145" x2="810" y2="66" stroke="#545B64" stroke-width="1.5" marker-end="url(#arr)"/>
-<text x="755" y="105" text-anchor="middle" font-size="11" fill="#333" stroke="#ffffff" stroke-width="3" paint-order="stroke">interpret and refine</text>
-<line x1="700" y1="165" x2="810" y2="221" stroke="#545B64" stroke-width="1.5" marker-end="url(#arr)"/>
-<text x="755" y="200" text-anchor="middle" font-size="11" fill="#333" stroke="#ffffff" stroke-width="3" paint-order="stroke">embed queries</text>
-<line x1="700" y1="185" x2="810" y2="376" stroke="#545B64" stroke-width="1.5" marker-end="url(#arr)"/>
+<line x1="700" y1="112" x2="810" y2="52" stroke="#545B64" stroke-width="1.5" marker-end="url(#arr)"/>
+<text x="752" y="74" text-anchor="middle" font-size="11" fill="#333" stroke="#ffffff" stroke-width="3" paint-order="stroke">Responses request</text>
+<line x1="810" y1="82" x2="700" y2="140" stroke="#545B64" stroke-width="1.5" marker-end="url(#arr)"/>
+<text x="765" y="122" text-anchor="middle" font-size="11" fill="#333" stroke="#ffffff" stroke-width="3" paint-order="stroke">MCP tool call</text>
+<line x1="700" y1="180" x2="810" y2="221" stroke="#545B64" stroke-width="1.5" marker-end="url(#arr)"/>
+<text x="755" y="208" text-anchor="middle" font-size="11" fill="#333" stroke="#ffffff" stroke-width="3" paint-order="stroke">embed queries</text>
+<line x1="700" y1="205" x2="810" y2="376" stroke="#545B64" stroke-width="1.5" marker-end="url(#arr)"/>
 <text x="755" y="290" text-anchor="middle" font-size="11" fill="#333" stroke="#ffffff" stroke-width="3" paint-order="stroke">retrieve and index</text>
 </svg>

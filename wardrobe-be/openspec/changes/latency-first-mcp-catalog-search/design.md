@@ -12,7 +12,7 @@ Implement storefront search through one outbound chat-model request per admitted
 
 ### Keep one retrieval implementation and one provider request
 
-Reuse one typed retrieval service and expose it through the read-only `search_catalog` MCP tool. Use authenticated Streamable HTTP with provider connectivity verified before rollout. Configure the OpenAI request to allow automatic execution only for this tool. The model owns the safety and apparel-domain decision, rewrite, structured constraint extraction, tool invocation, and candidate selection. The backend owns admission and the final deterministic checks.
+Reuse one typed retrieval service and expose it through the read-only `search_catalog` MCP tool. Use authenticated Streamable HTTP, served by the Spring AI MCP server starter, with provider connectivity verified before rollout. Configure the OpenAI request to allow automatic execution only for this tool. The model owns the safety and apparel-domain decision, rewrite, structured constraint extraction, tool invocation, and candidate selection. The backend owns admission and the final deterministic checks.
 
 ```text
 Customer → Backend input and admission checks
@@ -42,29 +42,50 @@ Return either a structured refusal or a successful interpretation with selected 
 
 1. Build on the existing GPT-6 Luna configuration without requiring separate migration verification. Verify the Responses API and authenticated MCP tool workflow with an opt-in smoke test before rollout; this live check does not block local implementation.
 2. Add the normalized size payload and index. Change the catalog revision calculation to include the payload schema version, verify the new fields across the active catalog, and enable size filtering after readiness passes. Requests that require size filtering fail explicitly while the new payload is unavailable. Legacy records remain readable by existing product mapping.
-3. Enable provider connectivity to MCP with scoped authentication and verify the one-request flow and candidate evidence. Verify the complete search workflow in an isolated deployment, including rejection before retrieval, conversation refinements, exact constraints, candidate selection and dependency failures. Switch storefront traffic after these functional checks pass. Retain the previous direct path during rollout for operator rollback. A failed MCP request surfaces an error during normal operation.
+3. Enable provider connectivity to MCP with scoped authentication and verify the one-request flow and candidate evidence. Verify the complete search workflow in an isolated deployment, including rejection before retrieval, conversation refinements, exact constraints, candidate selection and dependency failures. Release after these functional checks pass. MCP is the only search path, so there is no runtime switch. To roll back, redeploy the previous build. A failed MCP request surfaces an error during normal operation.
 
 ## Implementation decisions
 
-The actual Spring backend serves stateless Streamable HTTP JSON-RPC at `/api/v1/mcp`.
-No separate MCP server or fixture deployment is required. Deterministic tests use the
-backend with an isolated Testcontainers catalog and a simulated OpenAI service.
-The real-provider check uses this same backend endpoint with an isolated catalog.
+### Spring AI MCP server instead of a custom controller
 
-`ecom.mcp.enabled` exposes the endpoint; `ecom.mcp.storefront` selects the Responses
-workflow. Both default to false pending live acceptance. Direct search remains the
-operator rollback path; a failed MCP search never falls back automatically.
+`spring-ai-starter-mcp-server-webmvc` (Spring AI 2.0.2, MCP Java SDK 2.1) serves the protocol
+in `STATELESS` mode at `/api/v1/mcp`: JSON-RPC, `initialize`, `tools/list`, `tools/call`,
+`ping`, protocol-version negotiation and JSON responses. The tool is one `@McpTool` method in
+`CatalogSearchTool`; Spring AI generates its input schema from the method parameters. Stateless
+mode matches the earlier design (no sessions, no SSE, no conversation locks).
 
-The public endpoint is the backend's CloudFront HTTPS URL. Existing uncached
-`/api/v1/*` routing forwards Authorization, Content-Type, Accept and MCP protocol
-headers to the same backend. No new infrastructure or MCP process is introduced.
-Live forwarding and OpenAI connectivity remain rollout checks.
+Three things stay in our code because the starter has no hook for them:
+
+- `McpEndpointFilter` runs before the starter. It checks the bearer token (per-search lease or
+  configured client), Origin, `Content-Type`, `MCP-Protocol-Version` and a 32 KiB body cap, and
+  answers 401/403/405/413/415. It stores the identity in a request attribute.
+- `McpServerConfig` defines the stateless transport bean with a context extractor that copies that
+  identity into the MCP transport context. The tool method reads it from there.
+- `CatalogSearchTool` rejects unknown arguments, because the generated schema allows additional
+  properties. It then runs the existing semantic validation, admission, lease and deadline logic.
+
+Behavior that differs from the earlier hand-written endpoint, and is accepted:
+
+- A request without the required `Accept` types gets HTTP 400 instead of 406.
+- Arguments that fail the advertised schema or type conversion are rejected by the SDK as an
+  error tool result before our method runs. They no longer mark the search lease as failed.
+  The one-retrieval limit is unchanged, because only the first call that passes the schema can
+  claim the lease. A model that corrects a malformed call can therefore still complete one search.
+- Our own validation failures return an error tool result (`INVALID_ARGUMENTS`) instead of a
+  JSON-RPC `-32602` error.
+- The advertised schema is generated, so optional fields are not all `required`.
+
+There is no `ecom.mcp.enabled` or `ecom.mcp.storefront` flag. The endpoint and the Responses
+workflow are always on. `ecom.mcp.public-url` is required and the application fails at startup
+without a valid HTTPS URL ending in `/api/v1/mcp`. The direct two-call path, its advisors and the
+DeepSeek provider are removed, so the Responses workflow always uses the OpenAI configuration.
+A failed MCP search never falls back automatically.
 
 Each admitted storefront search generates an opaque 256-bit bearer capability held
 only in memory. This requires one backend process; multiple replicas would need shared
 capability/evidence state or routing to the originating process. It expires at the search deadline and is removed on completion.
-Discovery does not consume its allowance. Invalid/repeated invocations invalidate
-final selection. An independent callback thread uses the remaining search deadline,
+Discovery does not consume its allowance. Repeated invocations and invocations that
+fail the tool's own validation invalidate final selection. An independent callback thread uses the remaining search deadline,
 linked cancellation and no conversation lock. The backend records actual validated
 arguments and retrieved documents in the capability, then compares final analysis
 and selection to this record. Response traces, when present, must agree. This avoids
@@ -78,8 +99,8 @@ Unknown/expired credentials cannot list tools or invoke retrieval.
 One Responses HTTP call uses the remaining 25-second search deadline with a 1200-token
 default cap, no redirects, retries, schema correction or follow-up sends. Embeddings
 and Qdrant retain bounded dependency retries within the callback deadline. The
-five-second direct-chat attempt cap does not apply to the single Responses workflow,
-which includes the callback. Provider bodies and tool facts are not logged; memory
+five-second per-attempt cap applies to embeddings but not to the single Responses
+workflow, which includes the callback. Provider bodies and tool facts are not logged; memory
 stores only user turns and validated analysis summaries.
 
 Exact size tokens and a keyword index are verified before catalog readiness. The

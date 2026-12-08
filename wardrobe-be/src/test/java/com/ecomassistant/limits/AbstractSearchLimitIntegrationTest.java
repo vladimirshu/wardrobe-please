@@ -17,7 +17,7 @@ import org.testcontainers.qdrant.QdrantContainer;
 /**
  * Base class for search rate-limit and daily-budget integration tests: Testcontainers
  * Qdrant, the {@code FakeEmbeddingModel}, a WireMock server standing in for the OpenAI
- * Chat Completions endpoint, and MockMvc to exercise {@code POST /api/v1/search}. The
+ * Responses endpoint, and MockMvc to exercise {@code POST /api/v1/search}. The
  * limits keep their configured defaults; subclasses override as needed.
  */
 @SpringBootTest
@@ -29,7 +29,7 @@ public abstract class AbstractSearchLimitIntegrationTest {
     @ServiceConnection
     static final QdrantContainer qdrant = new QdrantContainer("qdrant/qdrant:v1.13.4");
 
-    static final WireMockServer wireMock =
+    protected static final WireMockServer wireMock =
             new WireMockServer(WireMockConfiguration.options().dynamicPort());
 
     static {
@@ -41,7 +41,7 @@ public abstract class AbstractSearchLimitIntegrationTest {
         registry.add("spring.ai.vectorstore.type", () -> "qdrant");
         registry.add("spring.ai.model.embedding", () -> "none");
         registry.add("spring.ai.openai.api-key", () -> "test-key");
-        registry.add("spring.ai.openai.chat.base-url", () -> wireMock.baseUrl() + "/v1");
+        registry.add("ecom.mcp.responses-url", () -> wireMock.baseUrl() + "/v1/responses");
         registry.add("ecom.import.sample-file", () -> "sampledata/test-apparel.csv");
     }
 

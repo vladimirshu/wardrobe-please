@@ -4,7 +4,6 @@ import com.ecomassistant.search.SearchBudget;
 import com.ecomassistant.search.SearchTimeoutException;
 import okhttp3.*;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import java.io.IOException;
@@ -14,7 +13,6 @@ import java.util.concurrent.TimeUnit;
 
 /** One actual HTTP send; redirects, transport retries and follow-up requests are disabled. */
 @Component
-@ConditionalOnProperty(name = "ecom.mcp.storefront", havingValue = "true")
 public class ResponsesGateway {
     private final McpProperties properties;
     private final String key;
@@ -27,7 +25,7 @@ public class ResponsesGateway {
     public JsonNode create(Map<String, Object> payload, SearchBudget budget) {
         budget.check();
         var request = new Request.Builder().url(properties.responsesUrl()).header("Authorization", "Bearer " + key)
-                .post(RequestBody.create(CatalogMcpController.JSON.writeValueAsBytes(payload), MediaType.get("application/json"))).build();
+                .post(RequestBody.create(McpJson.MAPPER.writeValueAsBytes(payload), MediaType.get("application/json"))).build();
         var call = client.newCall(request);
         call.timeout().timeout(budget.remainingNanos(), TimeUnit.NANOSECONDS);
         try (var cancellation = budget.onCancel(call::cancel); var response = call.execute()) {
@@ -35,7 +33,7 @@ public class ResponsesGateway {
             byte[] bytes = response.body().byteStream().readNBytes(1048577);
             budget.check();
             if (bytes.length > 1048576) throw SearchLeases.invalid();
-            return CatalogMcpController.JSON.readTree(bytes);
+            return McpJson.MAPPER.readTree(bytes);
         } catch (IOException ex) {
             budget.check();
             if (Thread.currentThread().isInterrupted() || ex instanceof java.io.InterruptedIOException)

@@ -13,7 +13,7 @@ class ResponsesGatewayTest {
     @Test void providerErrorsAndMalformedBodiesNeverReplayOrExposePayloads() {
         var server = new WireMockServer(0); server.start();
         try {
-            var properties = new McpProperties(true, true, "https://catalog.test/api/v1/mcp",
+            var properties = new McpProperties("https://catalog.test/api/v1/mcp",
                     server.baseUrl() + "/responses", 1200, Map.of());
             try (var gateway = new ClosingGateway(properties)) {
                 for (var response : java.util.List.of(aResponse().withStatus(503).withBody("PRIVATE_PROVIDER_BODY"),
@@ -35,7 +35,7 @@ class ResponsesGatewayTest {
         var server = new WireMockServer(0); server.start();
         try {
             server.stubFor(post("/responses").willReturn(aResponse().withFixedDelay(1500).withBody("{}")));
-            var properties = new McpProperties(true, true, "https://catalog.test/api/v1/mcp", server.baseUrl() + "/responses", 1200, Map.of());
+            var properties = new McpProperties("https://catalog.test/api/v1/mcp", server.baseUrl() + "/responses", 1200, Map.of());
             try (var gateway = new ClosingGateway(properties); var budget = SearchBudget.bounded(Duration.ofMillis(500))) {
                 assertThatThrownBy(() -> gateway.create(Map.of("input", "test"), budget)).isInstanceOf(SearchTimeoutException.class);
             }

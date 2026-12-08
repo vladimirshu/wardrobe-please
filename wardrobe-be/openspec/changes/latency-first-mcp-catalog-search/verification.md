@@ -3,8 +3,9 @@
 ## Status
 
 Implementation uses the actual Spring backend for both storefront search and MCP.
+The MCP endpoint is served by the Spring AI MCP server starter in stateless mode.
 There is no separate MCP fixture service. Separate Luna migration verification is not
-required. Normal traffic remains on direct search because both MCP flags default false.
+required. MCP is the only search path; there are no mode flags and no direct search.
 
 Local tests use the actual HTTP endpoints, isolated Testcontainers Qdrant, deterministic
 embeddings and a simulated OpenAI Responses server that calls the backend over HTTP.
@@ -33,7 +34,7 @@ The provider in these tests is simulated. They cannot establish how the real pro
 interprets instructions, serializes MCP traces, forwards bearer authorization or chooses
 tools. Live acceptance below remains required before switching traffic.
 
-## Local verification result (2026-11-24)
+## Local verification result (2026-11-24, before the Spring AI MCP server change)
 
 The full backend Gradle suite passed: 312 tests, 4 skipped, zero failures/errors.
 The skipped tests require the optional DeepSeek runtime. IntelliJ build passed and
@@ -44,15 +45,14 @@ deployment or production traffic switch occurred.
 ## Isolated real-provider acceptance (pending)
 
 1. Use an isolated, single-process backend deployment and Qdrant collection with the test catalog;
-   retain the previous direct-search artifact. Keep ordinary storefront traffic on
-   direct mode. Use the actual backend MCP endpoint, not a separate test server.
+   keep the previous release artifact for rollback. Use the actual backend MCP endpoint,
+   not a separate test server.
 2. Publish it through the existing HTTPS CloudFront `/api/v1/*` behavior. Verify POST,
    Authorization, Accept, Content-Type and MCP-Protocol-Version reach the private
    backend unchanged and responses are uncached. Keep provider and request-body debug
    logging off. Do not enable a wake/traffic path that changes the operating policy.
-3. Set `ECOM_MCP_ENABLED=true`, `ECOM_MCP_STOREFRONT=true`,
-   `ECOM_MCP_PUBLICURL=https://<isolated-distribution>/api/v1/mcp`,
-   `SPRING_AI_MODEL_CHAT=openai` and the existing OpenAI credential. Optional external
+3. Set `ECOM_MCP_PUBLIC_URL=https://<isolated-distribution>/api/v1/mcp` and the existing
+   OpenAI credential. Optional external
    client secrets are unnecessary for storefront callbacks. Confirm the configured
    GPT-6 Luna model, low reasoning and 1200-token cap. Host preparation currently
    injects the existing provider credentials; inject these non-secret MCP settings
@@ -82,15 +82,14 @@ deployment or production traffic switch occurred.
 
 ## Rollout and rollback
 
-Enable normal storefront MCP mode only after deterministic and live checks pass.
-Do not enable it merely because compilation/local tests pass. Reuse the existing
-backend CloudFront route; do not provision a separate MCP server.
+Release only after deterministic and live checks pass. Do not release merely because
+compilation or local tests pass. Reuse the existing backend CloudFront route; do not
+provision a separate MCP server. Every deployment must set `ECOM_MCP_PUBLIC_URL`; the
+backend does not start without it.
 
-For operator rollback set `ECOM_MCP_STOREFRONT=false` and restart with the retained
-direct-search provider configuration. Set `ECOM_MCP_ENABLED=false` too to remove the
-endpoint, or leave it enabled for separately authorized clients. Size payloads/index
-are additive, so direct search and catalog mapping remain compatible. No request is
-automatically replayed during rollback; failed customer input remains available to retry.
+There is no runtime switch to another search mode. To roll back, redeploy the previous
+build. Size payloads and the index are additive, so the previous build can still read the
+catalog. No request is replayed during rollback; failed customer input remains available to retry.
 
 Material checking deliberately favors omission: a recognized excluded material mentioned
 anywhere in title/description rejects selection, even if negated. A selected record

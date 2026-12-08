@@ -44,8 +44,8 @@ class McpSearchIntegrationTest {
             PROVIDER.createContext("/v1/responses", exchange -> {
                 sends.incrementAndGet();
                 try {
-                    lastPayload = CatalogMcpController.JSON.readTree(exchange.getRequestBody().readAllBytes());
-                    byte[] body = CatalogMcpController.JSON.writeValueAsBytes(answer.apply(lastPayload));
+                    lastPayload = McpJson.MAPPER.readTree(exchange.getRequestBody().readAllBytes());
+                    byte[] body = McpJson.MAPPER.writeValueAsBytes(answer.apply(lastPayload));
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(200, body.length); exchange.getResponseBody().write(body);
                 } catch (Throwable ex) { providerFailure = ex; exchange.sendResponseHeaders(500, -1); }
@@ -60,8 +60,7 @@ class McpSearchIntegrationTest {
         registry.add("spring.ai.openai.api-key", () -> "test-key");
         registry.add("ecom.import.sample-file", () -> "sampledata/test-apparel.csv");
         registry.add("ecom.search.similarity-threshold", () -> "0");
-        registry.add("ecom.mcp.enabled", () -> "true"); registry.add("ecom.mcp.storefront", () -> "true");
-        registry.add("ecom.mcp.public-url", () -> "https://catalog.test/api/v1/mcp");
+                registry.add("ecom.mcp.public-url", () -> "https://catalog.test/api/v1/mcp");
         registry.add("ecom.mcp.responses-url", () -> "http://127.0.0.1:" + PROVIDER.getAddress().getPort() + "/v1/responses");
         registry.add("ecom.mcp.clients.integration", () -> "integration-token-01234567890123456789");
         registry.add("ecom.limits.per-minute", () -> "1000000");
@@ -203,7 +202,21 @@ class McpSearchIntegrationTest {
         assertThat(mcp("invalid", "tools/list", Map.of(), 1).statusCode()).isEqualTo(401);
         var args = Map.of("name", "search_catalog", "arguments", Map.of("searchQuery", "jacket", "limit", 1000));
         var response = mcp("integration-token-01234567890123456789", "tools/call", args, 1);
-        assertThat(json(response).at("/error/code").asInt()).isEqualTo(-32602);
+        assertThat(json(response).at("/result/isError").asBoolean()).isTrue();
+        assertThat(json(response).at("/result/content/0/text").asString()).isEqualTo("INVALID_ARGUMENTS");
+        assertThat(embeddings.getEmbedCount()).isZero();
+    }
+    @Test void advertisedToolSchemaIsGeneratedByTheMcpServerAndRequiresOnlyTheQuery() throws Exception {
+        var response = mcp("integration-token-01234567890123456789", "tools/list", Map.of(), 1);
+        assertThat(response.statusCode()).isEqualTo(200);
+        var tool = json(response).at("/result/tools/0");
+        assertThat(tool.path("name").asString()).isEqualTo("search_catalog");
+        assertThat(tool.at("/annotations/readOnlyHint").asBoolean()).isTrue();
+        var properties = new java.util.TreeSet<String>();
+        tool.at("/inputSchema/properties").propertyNames().forEach(properties::add);
+        assertThat(properties).containsExactly("negativeExamples", "priceConstraint", "searchQuery", "size", "sortByLowestPrice");
+        assertThat(tool.at("/inputSchema/required")).hasSize(1);
+        assertThat(tool.at("/inputSchema/required/0").asString()).isEqualTo("searchQuery");
         assertThat(embeddings.getEmbedCount()).isZero();
     }
     @Autowired io.qdrant.client.QdrantClient database;
@@ -244,22 +257,22 @@ class McpSearchIntegrationTest {
         return HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/mcp"))
                 .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(CatalogMcpController.JSON.writeValueAsString(
+                .POST(HttpRequest.BodyPublishers.ofString(McpJson.MAPPER.writeValueAsString(
                         Map.of("jsonrpc", "2.0", "id", id, "method", method, "params", params)))).build(), HttpResponse.BodyHandlers.ofString());
     }
     private HttpResponse<String> search(String message, String id) throws Exception {
         return HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/search"))
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(
-                        CatalogMcpController.JSON.writeValueAsString(Map.of("message", message, "conversationId", id))))
+                        McpJson.MAPPER.writeValueAsString(Map.of("message", message, "conversationId", id))))
                 .build(), HttpResponse.BodyHandlers.ofString());
     }
-    private static JsonNode json(HttpResponse<String> response) { return CatalogMcpController.JSON.readTree(response.body()); }
+    private static JsonNode json(HttpResponse<String> response) { return McpJson.MAPPER.readTree(response.body()); }
     private static Object completed(QueryAnalysis analysis, List<String> skus, CatalogSearch search) {
         var output = new ArrayList<Object>();
         if (search != null) output.add(Map.of("type", "mcp_call", "server_label", "wardrobe_catalog", "name", "search_catalog",
-                "arguments", CatalogMcpController.JSON.writeValueAsString(search)));
+                "arguments", McpJson.MAPPER.writeValueAsString(search)));
         output.add(Map.of("type", "message", "role", "assistant", "status", "completed", "content", List.of(Map.of(
-                "type", "output_text", "text", CatalogMcpController.JSON.writeValueAsString(Map.of("analysis", analysis, "skus", skus))))));
+                "type", "output_text", "text", McpJson.MAPPER.writeValueAsString(Map.of("analysis", analysis, "skus", skus))))));
         return Map.of("status", "completed", "output", output);
     }
 }

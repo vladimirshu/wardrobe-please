@@ -12,6 +12,18 @@ spring:
     model:
       chat: openai
       embedding: openai
+    mcp:
+      server:
+        # Stateless Streamable HTTP with JSON responses; no sessions or SSE streams.
+        protocol: STATELESS
+        name: wardrobe-catalog
+        version: "1.0"
+        capabilities:
+          resource: false
+          prompt: false
+          completion: false
+        streamable-http:
+          mcp-endpoint: /api/v1/mcp
     openai:
       api-key: ${OPENAI_API_KEY}
       chat:
@@ -27,16 +39,6 @@ spring:
         max-retries: 0
         options:
           model: text-embedding-3-small
-    deepseek:
-      api-key: ${DEEPSEEK_API_KEY:}
-      base-url: https://api.deepseek.com
-      chat:
-        model: deepseek-flash
-        max-tokens: 500
-        thinking:
-          type: disabled
-        response-format:
-          type: JSON_OBJECT
     retry:
       max-attempts: 0
     vectorstore:
@@ -55,12 +57,10 @@ ecom:
     top-k: 10
     similarity-threshold: 0.15
     max-results: 10
-    product-filter-max-output-tokens: 300
-  # Provider-managed search is opt-in until live acceptance passes.
+  # Storefront search always runs through the provider-managed MCP workflow.
   mcp:
-    enabled: false
-    storefront: false
-    public-url: ""
+    # HTTPS URL the AI provider uses to reach this backend; must end with /api/v1/mcp.
+    public-url: ${ECOM_MCP_PUBLIC_URL}
     responses-url: https://api.openai.com/v1/responses
     max-output-tokens: 1200
     # Optional external identities: configure ecom.mcp.clients.<name> via secret injection.
@@ -86,7 +86,6 @@ logging:
   level:
     # Spring AI includes provider response bodies in retry warnings and prompts in empty-response warnings.
     org.springframework.ai.retry.autoconfigure.SpringAiRetryAutoConfiguration: ERROR
-    org.springframework.ai.deepseek.DeepSeekChatModel: ERROR
     org.springframework.ai.openai.OpenAiChatModel: ERROR
     org:
       springframework:

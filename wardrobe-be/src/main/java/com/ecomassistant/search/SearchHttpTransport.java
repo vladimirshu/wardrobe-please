@@ -39,16 +39,6 @@ public class SearchHttpTransport {
     }
 
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "spring.ai.model.chat", havingValue = "deepseek")
-    org.springframework.boot.restclient.RestClientCustomizer searchRestClientTransport() {
-        var fallback = new org.springframework.http.client.JdkClientHttpRequestFactory(
-                java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
-        fallback.setReadTimeout(Duration.ofSeconds(15));
-        var factory = new SearchRequestFactory(fallback);
-        return builder -> builder.requestFactory(factory);
-    }
-
-    @Bean
     OpenAiHttpClientBuilderCustomizer searchOpenAiTransport() {
         return builder -> builder.interceptor(chain -> {
             var budget = SearchBudget.current();

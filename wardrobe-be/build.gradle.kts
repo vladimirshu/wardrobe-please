@@ -21,12 +21,10 @@ repositories {
 dependencies {
     implementation(platform("org.springframework.ai:spring-ai-bom:2.0.2"))
     implementation("org.springframework.ai:spring-ai-starter-model-openai")
-    // Optional chat provider: uncomment, rebuild, then select spring.ai.model.chat=deepseek.
-    // implementation("org.springframework.ai:spring-ai-starter-model-deepseek")
-    compileOnly("org.springframework.ai:spring-ai-deepseek") // optional adapter API; never packaged
-//    implementation("org.springframework.ai:spring-ai-starter-model-ollama")
     implementation("org.springframework.ai:spring-ai-starter-vector-store-qdrant")
     implementation("org.springframework.ai:spring-ai-rag")
+    // Spring AI MCP server: stateless Streamable HTTP endpoint for the catalog search tool.
+    implementation("org.springframework.ai:spring-ai-starter-mcp-server-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-restclient")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
