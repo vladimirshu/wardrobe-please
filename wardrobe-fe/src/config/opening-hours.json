@@ -3,5 +3,5 @@
   "days": "mon,tue,wed,thu,fri",
   "from": "08:00",
   "to": "22:00",
-  "permanently_closed": false
+  "permanently_closed": true
 }
