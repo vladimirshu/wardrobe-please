@@ -31,6 +31,6 @@ Separate verification of the existing Luna migration is not required. The live M
 - [x] 5.3 Adapt the deterministic tests to the Spring AI endpoint and delete tests that covered only the removed paths.
 - [x] 5.4 Update the README, specification deltas and verification notes for the single mode.
 - [ ] 5.5 Confirm in the real-provider run (task 4.2) that OpenAI accepts the Spring AI stateless endpoint, including the bearer token and the `Accept` header it sends.
-- [ ] 5.6 Supply `ECOM_MCP_PUBLIC_URL` to the AWS backend host. The host environment is written by `infra/scripts/prepare.py` from `/etc/wardrobe/config.json`, which has no value for it, and the CloudFront domain is created in a later stack than the host. Until this is done, a deployed backend fails at startup. Docker Compose and `.env.example` already pass the variable.
+- [x] 5.6 Supply `ECOM_MCP_PUBLIC_URL` to the AWS backend host. `infra/scripts/deploy.py` derives the public MCP URL from the edge distribution's `DistributionDomain` and writes it into the host config as `mcpPublicUrl`; `infra/scripts/prepare.py` exports it as `ECOM_MCP_PUBLIC_URL`. Docker Compose and `.env.example` already pass the variable.
 
 See [verification.md](verification.md) for local evidence and the remaining live rollout gate.

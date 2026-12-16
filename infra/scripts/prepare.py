@@ -27,7 +27,8 @@ def main():
     parameters = {p['Name']: p for p in response.get('Parameters', [])}
     if response.get('InvalidParameters') or parameters.keys() != names.keys():
         raise RuntimeError('Required parameters are missing')
-    env = {'SPRING_PROFILES_ACTIVE': 'aws', 'QDRANT_HOST': config['qdrantHost'], 'QDRANT_USE_TLS': 'true'}
+    env = {'SPRING_PROFILES_ACTIVE': 'aws', 'QDRANT_HOST': config['qdrantHost'], 'QDRANT_USE_TLS': 'true',
+           'ECOM_MCP_PUBLIC_URL': config['mcpPublicUrl']}
     for name, key in names.items():
         parameter = parameters[name]
         value = parameter['Value']

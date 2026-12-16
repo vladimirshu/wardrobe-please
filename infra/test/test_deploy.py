@@ -97,7 +97,8 @@ class DeployTest(unittest.TestCase):
                 if args[:2] == ('cloudformation', 'list-stack-resources'):
                     return {'StackResourceSummaries': []}
                 if args[:2] == ('cloudformation', 'describe-stacks'):
-                    return {'Stacks': [{'Outputs': [{'OutputKey': 'DistributionId', 'OutputValue': 'EDEMO123'}]}]}
+                    return {'Stacks': [{'Outputs': [{'OutputKey': 'DistributionId', 'OutputValue': 'EDEMO123'},
+                                                    {'OutputKey': 'DistributionDomain', 'OutputValue': 'd3l0yiw7ydlq0g.cloudfront.net'}]}]}
                 return {}
 
             def run(*args, **kwargs):

@@ -17,6 +17,9 @@ if [[ ! -f "$CONFIG" ]]; then
   exit 1
 fi
 
+# Sign in to the configured AWS SSO profile once, before any helper AWS calls.
+aws sso login --profile "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["profile"])' "$CONFIG")"
+
 # Validate tools, account, secrets metadata and settings before changing AWS.
 python3 "$HELPER" "$CONFIG" preflight
 # Install the repository's pinned CDK dependencies.

@@ -191,6 +191,8 @@ temp.replace(path)
 # work so the shell entry point shares one workflow for account checks, resource
 # updates, activation, and default host shutdown after deployment or failure.
 def main():
+    if len(sys.argv) < 3:
+        raise RuntimeError('Usage: deploy.py <config.json> <preflight|build-image|deploy>')
     os.chdir(INFRA)
     config = json.loads(Path(sys.argv[1]).read_text())
     # Defaults live in the example file and also apply to omitted optional fields.
@@ -265,6 +267,13 @@ def main():
         deployed = stack()
         instance_id, repository = output(deployed, 'InstanceId'), output(deployed, 'RepositoryUri')
         verify_ingress(instance_id)
+        # The backend requires its public MCP callback URL; derive it from the already
+        # deployed edge distribution so the host starts with a value that resolves.
+        edge = aws('cloudformation', 'describe-stacks', '--stack-name', 'WardrobeEdgeHosting')['Stacks'][0]
+        domain = output(edge, 'DistributionDomain')
+        if not re.fullmatch(r'd[a-z0-9]+\.cloudfront\.net', domain or ''):
+            raise RuntimeError('Expected WardrobeEdgeHosting to expose a CloudFront DistributionDomain.')
+        mcp_public_url = f'https://{domain}/api/v1/mcp'
         # Keep Docker's temporary ECR credentials outside the user's persistent config.
         with tempfile.TemporaryDirectory(prefix='wardrobe-docker-') as directory:
             docker = ['docker', '--config', directory]
@@ -273,8 +282,7 @@ def main():
             run('docker', 'tag', f'wardrobe-backend:{tag}', f'{repository}:{tag}')
             run(*docker, 'push', f'{repository}:{tag}')
         activate(instance_id, {'region': config['region'], 'image': repository,
-                               'tag': tag, 'qdrantHost': qdrant})
-        edge = aws('cloudformation', 'describe-stacks', '--stack-name', 'WardrobeEdgeHosting')['Stacks'][0]
+                               'tag': tag, 'qdrantHost': qdrant, 'mcpPublicUrl': mcp_public_url})
         run('bash', 'bind-control.sh', output(edge, 'DistributionId'))
         run('bash', 'deploy-spa.sh')
         print('Host verified, edge/control bound and SPA published. Live edge acceptance remains separate; schedules follow schedules_enabled.', flush=True)
