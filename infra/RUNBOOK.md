@@ -2,20 +2,25 @@
 
 ## Status and scope
 
-Repository code now uses a CloudFront VPC Origin and AWS-managed source-security-group
-access, retaining the EC2 public IP only for outbound internet. **This revision is
-not deployed.** The earlier stack in account `708564192046`, eu-central-1, profile
-`wardrobe`, used a public custom origin/header scheme. Its instance was stopped at
-the owner's wrap-up request. Existing `initial` / `privacy-final` images predate
-this revision; build a new immutable tag before deployment.
+The current stack is deployed in account `708564192046`, eu-central-1, profile
+`wardrobe`. It uses a CloudFront VPC Origin and AWS-managed source-security-group
+access, retaining the EC2 public IP only for outbound internet.
 
-The backend stack owns the VPC Origin and managed-group lookup; the CloudFront
-**distribution** and recurring start/stop are implemented in separate edge/control
-stacks, with live deployment still pending. Keep the host
-stopped outside deliberate migration/acceptance until its operating hours are
-controlled; always-on operation does not fit the €10/month target.
+The 2026-12-17 deployment enabled backend `awslogs` delivery with 14-day retention
+and made weekday scheduling opt-in. The deployed default omits weekday cron jobs,
+keeps visitor-triggered startup, and retains the five-minute shutdown check.
+EC2 was left stopped after verification. The storefront is
+https://d3l0yiw7ydlq0g.cloudfront.net.
 
-## Migration from the public-origin/header deployment
+Live verification on 2026-12-17 confirmed automatic startup from a fresh page visit
+(`STARTING` → `UP`), the startup panel disappearing, the container's actual `awslogs`
+configuration, fresh CloudWatch events, 14-day retention, zero weekday cron jobs,
+and the enabled five-minute shutdown check. The existing EC2 instance and VPC
+Origin were preserved. The complete 20–25 minute shutdown interval was tested
+locally; that interval was not waited through in the live test. Broader acceptance
+and actual cost verification remain separate.
+
+## Historical migration from the public-origin/header deployment
 
 1. Review `cdk diff` and exports before any mutation. Retain the public subnet,
    Internet Gateway default route and EIP for outbound access. Do not add NAT Gateway.
@@ -60,7 +65,7 @@ $8 USD/month, and stop EC2 after verification. Empty `qdrant_host` reuses the
 existing stack's `QdrantHost` parameter; for a new stack, set the DNS hostname
 without scheme/path. `stop_after_deploy: false` explicitly leaves the service
 running; without scheduling, continuous operation exceeds the current budget estimate.
-`schedules_enabled` defaults to true and controls only the weekday start/stop
+`schedules_enabled` defaults to false and controls the weekday start/stop
 schedules. `sweeper_enabled` defaults to true and controls the five-minute sweeper
 independently. Both are independent of `stop_after_deploy`: that setting stops
 the host immediately after deployment, whereas enabled schedules act at their next
@@ -88,7 +93,7 @@ reported phase/SSM command and rerun after fixing the cause. Automatic image rol
 and host Docker-cache pruning are not provided.
 
 **Scope:** `WardrobeBackendHost`, `WardrobeControlPlane` and `WardrobeEdgeHosting`
-are registered, with explicit host → control → edge deployment dependencies. The control schedules follow `schedules_enabled` (default true);
+are registered, with explicit host → control → edge deployment dependencies. The weekday schedules follow `schedules_enabled` (default false);
 its readiness URL and CloudFront grants remain empty until the edge binding below.
 The command also deploys `WardrobeEdgeHosting`, binds control to its distribution
 and builds/uploads the SPA. It does not provision external Qdrant Cloud or delete
@@ -217,10 +222,41 @@ aws ec2 stop-instances --profile wardrobe --region eu-central-1 --instance-ids I
 
 ## Logs, secrets and host replacement
 
-Use `journalctl -u wardrobe-backend --since '10 minutes ago'` and
-`docker logs --since 10m wardrobe-backend`. Do not enable debug/wire logging.
-Docker local logs cap each container at 10 MiB × 3 files; host journal limits are
-50 MiB persistent / 20 MiB runtime. Also monitor `df -h` and `docker system df`:
+Backend container stdout/stderr is configured for Docker's `awslogs` driver and the
+CloudWatch Standard log group `/wardrobe/prod/backend` in the EC2 region
+(`eu-central-1`). Retention is 14 days. **Deployed and verified on 2026-12-17.**
+CDK creates the group and grants the host role only `logs:CreateLogStream` and
+`logs:PutLogEvents` on that group and its streams before a new host starts.
+Docker obtains credentials and the region from EC2 metadata; the application needs
+no AWS credentials or CloudWatch agent. Delivery uses existing outbound HTTPS;
+no new inbound rule, NAT Gateway or VPC endpoint is required.
+
+Open CloudWatch → Logs → Log groups →
+`/wardrobe/prod/backend` in Frankfurt, or run:
+
+```bash
+aws logs tail /wardrobe/prod/backend --since 30m --follow --profile wardrobe --region eu-central-1
+```
+
+Each container uses its ID as a separate log stream. Delivered logs survive container
+removal and EC2 replacement until retention expires. The log group is retained on
+stack deletion, while its 14-day event retention still applies. Recreating a deleted
+stack requires importing or deliberately removing the retained named group first.
+The 4 MB non-blocking buffer avoids application backpressure, but drops new messages
+when full; it is not a durable queue. Driver initialization can still fail if the
+group, IAM permissions or network access are unavailable. Inspect the host journal
+and Docker daemon logs in that case.
+
+Use `journalctl -u wardrobe-backend --since '10 minutes ago'` for startup/preparation
+failures and `journalctl -u docker --since '10 minutes ago'` for log-delivery errors.
+Do not enable debug/wire logging or log credentials and full user/provider payloads.
+The deployment wrapper installs the updated unit on existing hosts through SSM;
+changing user data alone does not update their installed unit. After deployment,
+verify a new application event and another event after a service restart in CloudWatch.
+
+Docker's daemon-wide `local` default (10 MiB × 3 files) remains for other containers;
+the backend overrides it with `awslogs`. Host journal limits remain 50 MiB persistent /
+20 MiB runtime. Also monitor `df -h` and `docker system df`:
 images, package caches and cloud-init logs are separate from container logs.
 Remove obsolete local image IDs after deployment, preserving the active and prior
 rollback image; ECR lifecycle does not prune the host's Docker cache.
@@ -240,20 +276,23 @@ Secret reads are restricted by exact ARN, including an explicit deny overriding
 the SSM managed policy's broad parameter-read permissions. ECR is retained on
 stack deletion; delete retained images/repository deliberately only when retired.
 
-## Control plane (implemented, not yet deployed)
+## Control plane
 
 `WardrobeControlPlane` imports only `WardrobeBackendInstanceId`. Its Node 22 ARM64
 functions run outside a VPC; they have describe plus instance-scoped start (control)
 or stop (sweeper) permission and one-week log retention. DescribeInstances requires
 `Resource: *`. No SSM/secret, public-IP or analytics-table permissions are present.
-The weekday start/stop schedules follow `schedules_enabled` and the five-minute
-sweeper follows `sweeper_enabled`, both in `deploy.config.json`, each defaulting to
-true when omitted. The wrapper validates both as JSON booleans and explicitly passes
+The default is visitor-triggered operation. The checked-in `permanently_closed: true`
+omits weekday start/stop cron jobs, and `schedules_enabled` defaults to false in
+`deploy.config.json` and on fresh direct CDK deployments. `sweeper_enabled` defaults
+to true independently: its five-minute check only stops EC2 and must remain enabled
+for automatic session shutdown. The sweeper reads `SchedulesEnabled` too; when it is
+false, the saved weekday opening window does not exempt an instance from shutdown.
+The wrapper validates both flags as JSON booleans and explicitly passes
 `WardrobeControlPlane:SchedulesEnabled` and `WardrobeControlPlane:SweeperEnabled` on
-every deployment, overriding any previous stack parameter value. Direct fresh CDK
-deployments also default both to true. Set `schedules_enabled: false` to disable the
-weekday schedules while keeping the sweeper, or set both flags to false to disable
-everything.
+every deployment, overriding any previous stack parameter value. Existing direct CDK
+deployments reuse previous parameter values unless explicitly changed. Disabling
+both flags disables scheduled shutdown as well; visitor-started EC2 can then stay on.
 
 After deploying the host, deploy control independently if not using the wrapper:
 
@@ -286,15 +325,21 @@ Direct anonymous Function URL calls must return 403; trusted administrators reta
 their IAM access. No public URL grant is created.
 
 The full deployment applies the config automatically; no separate activation is
-needed. To change only the schedules manually (without the full deployment):
+needed. To restore scheduled operation, set `permanently_closed: false` in
+`wardrobe-fe/src/config/opening-hours.json` and `schedules_enabled: true` in
+`infra/deploy.config.json`, keep `sweeper_enabled: true`, then deploy both the frontend
+and control stack. The saved schedule is Mon–Fri 08:00–22:00 Europe/Berlin.
+To explicitly disable weekday schedules on an existing control stack:
 
 ```bash
 cd infra
-AWS_PROFILE=wardrobe AWS_REGION=eu-central-1 npx cdk deploy WardrobeControlPlane --exclusively --parameters SchedulesEnabled=true
+AWS_PROFILE=wardrobe AWS_REGION=eu-central-1 npx cdk deploy WardrobeControlPlane --exclusively --parameters SchedulesEnabled=false
 ```
 
-Disable all three using the same command with `SchedulesEnabled=false`. This stops
-future scheduled invocations; it neither stops EC2 nor disables visitor wake.
+This disables weekday cron invocations when those schedules exist; it neither
+stops EC2 immediately nor disables visitor wake or the five-minute shutdown check.
+With the checked-in `permanently_closed: true`, the weekday schedules are omitted
+entirely, so no `SchedulesActive` condition or weekday scheduler role is created.
 For emergency shutdown, remove the edge control behavior/grants or temporarily set
 the control function's reserved concurrency to zero, stop the instance manually,
 and restore concurrency later with `delete-function-concurrency`. Record emergency
@@ -316,11 +361,15 @@ with `from < to`. CDK fails synthesis for invalid settings. Setting
 `permanently_closed` to true omits the weekday start/stop schedules while keeping
 the visitor wake and the five-minute sweeper. Rebuild and redeploy
 both the frontend and control stack together; the JSON is read at synthesis and
-serialized into the sweeper environment. Current start/stop are Mon–Fri 08:00/22:00
-Europe/Berlin; the interval includes 08:00 and excludes 22:00. Neither start nor
-stop runs at weekends. The sweeper checks every five minutes and stops running
-instances outside the window at >=20 minutes since LaunchTime. A weekday 21:50
-wake is cut short by the 22:00 stop; a weekend 21:50 wake continues until 22:10–22:15.
+serialized into the sweeper environment. Currently every storefront visit uses
+the wake endpoint automatically, regardless of day or time. No visitor means no
+scheduled start. The sweeper checks every five minutes and stops instances at
+>=20 minutes since LaunchTime, so sessions last about 20–25 minutes. This is runtime
+since startup, not time since the last visitor action.
+When scheduled operation is explicitly enabled, the interval includes 08:00 and
+excludes 22:00 Europe/Berlin on Mon–Fri. The sweeper leaves instances running inside
+that window; outside it, the same 20-minute limit applies. A weekday 21:50 wake is
+cut short by the 22:00 stop; a weekend 21:50 wake continues until 22:10–22:15.
 There is no heartbeat, session extension, wake cap or spending cap.
 
 Live acceptance remains pending: compare LaunchTime before/after two stop/start
@@ -379,10 +428,10 @@ Account/organization allowance availability and actual costs are unverified.
 
 The full `bash infra/deploy.sh` workflow deploys all three stacks, activates the
 host, binds control and publishes Vite. It stops EC2 on success or ordinary failure
-by default; all three schedules follow `schedules_enabled` (default true).
-Schedules can run during deployment when enabled. For maintenance requiring no
-scheduled actions, explicitly deploy with the setting false, then redeploy true
-when ready. Frontend build failure
+by default. Weekday cron jobs are omitted by the checked-in configuration, and
+`schedules_enabled` defaults to false. The shutdown check separately follows
+`sweeper_enabled` (default true). When scheduled operation is explicitly enabled,
+schedules can run during deployment. Frontend build failure
 leaves the prior release available; first deployment may have an empty SPA bucket
 until publication succeeds. Cross-service deployment is not atomic.
 

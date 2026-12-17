@@ -118,7 +118,8 @@ public class QdrantRecommendDocumentRetriever implements DocumentRetriever {
         try {
             long startTime = System.currentTimeMillis();
             List<Points.ScoredPoint> scoredPoints = queryPoints(queryPoints.build());
-            log.info("Vector DB query completed in {} ms", (System.currentTimeMillis() - startTime));
+            log.info("Vector DB query returned {} candidates in {} ms", scoredPoints.size(),
+                    (System.currentTimeMillis() - startTime));
             return scoredPoints.stream().map(VectorStoreUtils::qdrantPointToDocument).toList();
         }
         catch (InterruptedException e) {

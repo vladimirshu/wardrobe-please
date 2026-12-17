@@ -5,6 +5,7 @@ import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
+import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import java.time.Duration;
 
 public final class SearchEmbeddingModel implements EmbeddingModel {
@@ -13,8 +14,10 @@ public final class SearchEmbeddingModel implements EmbeddingModel {
     @Override public EmbeddingResponse call(EmbeddingRequest request) {
         var budget = SearchBudget.current();
         if (budget == null) return delegate.call(request);
+        var options = OpenAiEmbeddingOptions.builder();
+        if (delegate instanceof OpenAiEmbeddingModel openAi) options.from(openAi.getOptions());
         return budget.call(() -> delegate.call(new EmbeddingRequest(request.getInstructions(),
-                OpenAiEmbeddingOptions.builder().merge(request.getOptions()).maxRetries(0)
+                options.merge(request.getOptions()).maxRetries(0)
                         .timeout(Duration.ofNanos(Math.min(SearchBudget.ATTEMPT.toNanos(), budget.remainingNanos())))
                         .build())), true);
     }

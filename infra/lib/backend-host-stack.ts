@@ -11,6 +11,7 @@ import {
     aws_ec2 as ec2,
     aws_ecr as ecr,
     aws_iam as iam,
+    aws_logs as logs,
     aws_budgets as budgets
 } from 'aws-cdk-lib';
 import {Construct} from 'constructs';
@@ -54,6 +55,16 @@ export class BackendHostStack extends Stack {
             removalPolicy: RemovalPolicy.RETAIN,
         });
         const role = this.createHostRole(repository);
+        const backendLogs = new logs.LogGroup(this, 'BackendLogs', {
+            logGroupName: '/wardrobe/prod/backend',
+            retention: logs.RetentionDays.TWO_WEEKS,
+            removalPolicy: RemovalPolicy.RETAIN,
+        });
+        const loggingGrant = iam.Grant.addToPrincipal({
+            grantee: role,
+            actions: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+            resourceArns: [backendLogs.logGroupArn],
+        });
         const userData = createBackendUserData({
             region: this.region,
             image: repository.repositoryUri,
@@ -79,6 +90,9 @@ export class BackendHostStack extends Stack {
                 }),
             }],
         });
+        // The driver requires the group and write permissions when the container starts.
+        host.node.addDependency(backendLogs);
+        loggingGrant.applyBefore(host);
         // Host-only credential retrieval; application containers do not need IMDS access.
         const cfnHost = host.node.defaultChild as ec2.CfnInstance;
         Validations.of(cfnHost).acknowledge({
@@ -113,6 +127,7 @@ export class BackendHostStack extends Stack {
             exportName: 'WardrobeBackendInstanceId',
         });
         new CfnOutput(this, 'RepositoryUri', {value: repository.repositoryUri});
+        new CfnOutput(this, 'BackendLogGroupName', {value: backendLogs.logGroupName});
 
         this.createBudgetAlert();
     }

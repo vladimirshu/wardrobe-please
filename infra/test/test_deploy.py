@@ -86,7 +86,7 @@ class DeployTest(unittest.TestCase):
                 config['sweeper_enabled'] = sweeper
             (root / 'deploy.config.example.json').write_text(json.dumps({
                 'profile': 'wardrobe', 'account_id': '708564192046', 'region': 'eu-central-1', 'budget_usd': 8,
-                'schedules_enabled': True, 'sweeper_enabled': True}))
+                'schedules_enabled': False, 'sweeper_enabled': True}))
             (root / 'config.json').write_text(json.dumps(config))
             (root / '.deploy-image-tag').write_text('release-test')
 
@@ -159,7 +159,7 @@ class DeployTest(unittest.TestCase):
         self.assertFalse(any(e[:2] == ('ec2', 'stop-instances') for e in events))
 
     def test_schedule_setting_is_explicit_on_every_deploy(self):
-        for setting, expected in [(None, 'true'), (True, 'true'), (False, 'false')]:
+        for setting, expected in [(None, 'false'), (True, 'true'), (False, 'false')]:
             with self.subTest(setting=setting):
                 events = self.exercise_deploy(schedules=setting)
                 command = next(e for e in events if e[:3] == ('npx', 'cdk', 'deploy'))

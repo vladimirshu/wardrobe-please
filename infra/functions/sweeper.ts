@@ -8,7 +8,8 @@ export function createHandler(deps: { ec2: Pick<EC2Client, 'send'>; env: NodeJS.
     const id = deps.env.INSTANCE_ID;
     if (!id) throw new Error('INSTANCE_ID is required');
     const now = deps.now();
-    if (isOpen(now, config)) return;
+    // Without scheduled operation, every visitor wake has a bounded session, even on weekdays.
+    if (deps.env.SCHEDULES_ENABLED === 'true' && isOpen(now, config)) return;
     const result = await deps.ec2.send(new DescribeInstancesCommand({ InstanceIds: [id] }));
     const instance = result.Reservations?.flatMap(r => r.Instances ?? []).find(i => i.InstanceId === id);
     if (instance?.State?.Name === 'running' && instance.LaunchTime

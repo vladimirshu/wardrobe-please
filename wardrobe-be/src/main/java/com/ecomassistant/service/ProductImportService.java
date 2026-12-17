@@ -88,9 +88,9 @@ public class ProductImportService {
         products.forEach(product -> desired.put(product.getSku(), product));
 
         if (isComplete(desired, desiredRevision)) {
-            log.info("Catalog already at revision {}; skipping import", desiredRevision);
             ensureSizeIndex();
             catalogReadiness.markVerified(desiredRevision);
+            log.info("Catalog verified: {} products at revision {}; import skipped", desired.size(), desiredRevision);
             return;
         }
 

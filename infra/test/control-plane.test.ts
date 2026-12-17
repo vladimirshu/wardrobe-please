@@ -4,9 +4,14 @@ import { App } from 'aws-cdk-lib';
 import { Template, Match } from 'aws-cdk-lib/assertions';
 import { ControlPlaneStack } from '../lib/control-plane-stack';
 
-test('control plane is private, ARM64, outside VPC with scoped roles and enabled zone-aware schedules', () => {
+const openingHours = {
+  tz: 'Europe/Berlin', days: 'mon,tue,wed,thu,fri', from: '08:00', to: '22:00', permanently_closed: false,
+};
+
+test('control plane is private, ARM64, outside VPC with scoped roles and opt-in zone-aware schedules', () => {
   const t = Template.fromStack(new ControlPlaneStack(new App(), 'TestControl', {
     env: { account: '708564192046', region: 'eu-central-1' },
+    openingHours,
   }));
   t.resourceCountIs('AWS::Lambda::Function', 2);
   t.allResourcesProperties('AWS::Lambda::Function', { Architectures: ['arm64'], Runtime: 'nodejs22.x', VpcConfig: Match.absent() });
@@ -18,7 +23,7 @@ test('control plane is private, ARM64, outside VPC with scoped roles and enabled
   });
   t.hasResourceProperties('AWS::Scheduler::Schedule', { ScheduleExpression: 'rate(5 minutes)' });
   const json = t.toJSON();
-  assert.equal(json.Parameters.SchedulesEnabled.Default, 'true');
+  assert.equal(json.Parameters.SchedulesEnabled.Default, 'false');
   assert.equal(json.Parameters.SweeperEnabled.Default, 'true');
   const statements = Object.values(t.findResources('AWS::IAM::Policy')).flatMap((r: any) => r.Properties.PolicyDocument.Statement);
   for (const action of ['ec2:StartInstances', 'ec2:StopInstances']) {
@@ -48,16 +53,37 @@ test('control plane is private, ARM64, outside VPC with scoped roles and enabled
 test('permanently_closed omits the weekday start/stop schedules and keeps the sweeper', () => {
   const t = Template.fromStack(new ControlPlaneStack(new App(), 'TestClosed', {
     env: { account: '708564192046', region: 'eu-central-1' },
-    openingHours: { tz: 'Europe/Berlin', days: 'mon,tue,wed,thu,fri', from: '08:00', to: '22:00', permanently_closed: true },
+    openingHours: { ...openingHours, permanently_closed: true },
   }));
   t.resourceCountIs('AWS::Scheduler::Schedule', 1);
   t.hasResourceProperties('AWS::Scheduler::Schedule', { ScheduleExpression: 'rate(5 minutes)' });
   assert.doesNotMatch(JSON.stringify(t.toJSON()), /cron\(/);
+  assert.equal(t.toJSON().Conditions.SchedulesActive, undefined);
+  assert.equal(t.toJSON().Parameters.SchedulesEnabled.Default, 'false');
+  assert.doesNotMatch(JSON.stringify(t.toJSON()), /InstanceScheduleRole/);
+  t.hasResourceProperties('AWS::Lambda::Function', { Environment: { Variables: Match.objectLike({
+    SCHEDULES_ENABLED: { Ref: 'SchedulesEnabled' },
+  }) } });
+});
+
+test('checked-in default omits weekday cron jobs and retains visitor wake and shutdown', () => {
+  const t = Template.fromStack(new ControlPlaneStack(new App(), 'TestDefault', {
+    env: { account: '708564192046', region: 'eu-central-1' },
+  }));
+  t.resourceCountIs('AWS::Scheduler::Schedule', 1);
+  t.hasResourceProperties('AWS::Scheduler::Schedule', {
+    ScheduleExpression: 'rate(5 minutes)', State: { 'Fn::If': ['SweeperActive', 'ENABLED', 'DISABLED'] },
+  });
+  assert.equal(t.toJSON().Parameters.SweeperEnabled.Default, 'true');
+  assert.equal(t.toJSON().Parameters.SchedulesEnabled.Default, 'false');
+  assert.equal(t.toJSON().Conditions.SchedulesActive, undefined);
+  t.hasResourceProperties('AWS::Lambda::Url', { AuthType: 'AWS_IAM' });
 });
 
 test('sweeper enablement is decoupled from the weekday schedules', () => {
   const t = Template.fromStack(new ControlPlaneStack(new App(), 'TestSweeper', {
     env: { account: '708564192046', region: 'eu-central-1' },
+    openingHours,
   }));
   const json = t.toJSON();
   assert.equal(json.Parameters.SweeperEnabled.Default, 'true');

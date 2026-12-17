@@ -13,12 +13,15 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 import java.util.*;
 
 @Service
 public class McpStorefrontSearch {
+    private static final Logger log = LoggerFactory.getLogger(McpStorefrontSearch.class);
     private final McpProperties properties;
     private final ResponsesGateway gateway;
     private final SearchLeases leases;
@@ -91,6 +94,7 @@ public class McpStorefrontSearch {
                 }
             }
             if (!known.containsAll(selected)) throw SearchLeases.invalid();
+            log.info("Catalog search returned {} candidates and {} selected products", known.size(), products.size());
             budget.check();
             remember(conversationId, message, analysis);
             return new SearchResult(List.copyOf(products), SearchInterpretationDto.from(analysis));

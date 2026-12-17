@@ -67,6 +67,41 @@ test('bootstrap and supervision retain memory, secret and log constraints', () =
   assert.ok(!serialized.includes('sk-proj-'));
 });
 
+test('backend logs retain 14 days with scoped writes provisioned before EC2', () => {
+  const t = template();
+  t.resourceCountIs('AWS::Logs::LogGroup', 1);
+  t.hasResource('AWS::Logs::LogGroup', {
+    Properties: { LogGroupName: '/wardrobe/prod/backend', RetentionInDays: 14 },
+    DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain',
+  });
+  const [groupId] = Object.keys(t.findResources('AWS::Logs::LogGroup'));
+  const [host] = Object.values(t.findResources('AWS::EC2::Instance'));
+  assert.ok(host.DependsOn.includes(groupId));
+  const policies = Object.entries(t.findResources('AWS::IAM::Policy'));
+  const writes = policies.flatMap(([id, policy]) => policy.Properties.PolicyDocument.Statement
+    .filter((statement: { Action: string | string[] }) =>
+      JSON.stringify(statement.Action).includes('logs:'))
+    .map((statement: object) => ({ id, statement })));
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].statement, {
+    Action: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+    Effect: 'Allow', Resource: { 'Fn::GetAtt': [groupId, 'Arn'] },
+  });
+  assert.ok(host.DependsOn.includes(writes[0].id));
+  t.hasOutput('BackendLogGroupName', { Value: { Ref: groupId } });
+});
+
+test('backend overrides local logging with bounded non-blocking CloudWatch delivery', () => {
+  const service = readFileSync('scripts/backend.service', 'utf8');
+  const t = template();
+  const [group] = Object.values(t.findResources('AWS::Logs::LogGroup'));
+  assert.ok(service.includes('--log-driver=awslogs'));
+  assert.ok(service.includes(`--log-opt awslogs-group=${group.Properties.LogGroupName}`));
+  assert.ok(service.includes('--log-opt mode=non-blocking --log-opt max-buffer-size=4m'));
+  assert.ok(!service.includes('awslogs-create-group=true'));
+  assert.ok(!service.includes('awslogs-stream=')); // Container IDs avoid shared streams.
+});
+
 test('service-group lookup is VPC-scoped and ordered after origin creation', () => {
   const t = template();
   const originId = Object.keys(t.findResources('AWS::CloudFront::VpcOrigin'))[0];

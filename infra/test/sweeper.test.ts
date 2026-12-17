@@ -2,9 +2,11 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { EC2Client, StopInstancesCommand } from '@aws-sdk/client-ec2';
 import { createHandler } from '../functions/sweeper';
-import { readOpeningHours, isOpen, scheduleCron, validateOpeningHours } from '../lib/opening-hours';
+import { isOpen, scheduleCron, validateOpeningHours } from '../lib/opening-hours';
 
-const hours = readOpeningHours();
+const hours = validateOpeningHours({
+  tz: 'Europe/Berlin', days: 'mon,tue,wed,thu,fri', from: '08:00', to: '22:00', permanently_closed: false,
+});
 test('shared schedule validates days, times and IANA zone', () => {
   assert.equal(scheduleCron(hours, 'from'), 'cron(0 8 ? * MON,TUE,WED,THU,FRI *)');
   assert.equal(scheduleCron(hours, 'to'), 'cron(0 22 ? * MON,TUE,WED,THU,FRI *)');
@@ -43,7 +45,7 @@ test('sweeper stops only running off-hours hosts at >=20 minutes, regardless of 
   ] as const) {
     const commands: unknown[] = [];
     const clock = new Date(now);
-    const handler = createHandler({ env: { INSTANCE_ID: 'i-test', OPENING_HOURS: JSON.stringify(hours) },
+    const handler = createHandler({ env: { INSTANCE_ID: 'i-test', OPENING_HOURS: JSON.stringify(hours), SCHEDULES_ENABLED: 'true' },
       now: () => clock, ec2: { send: async (command: unknown) => {
         commands.push(command);
         return { Reservations: [{ Instances: [{ InstanceId: 'i-test', State: { Name: state },
@@ -62,4 +64,43 @@ test('permanently_closed keeps the service closed and rejects non-boolean values
   assert.equal(open.permanently_closed, false);
   assert.equal(isOpen(new Date('2026-11-23T08:00:00Z'), open), true);
   assert.throws(() => validateOpeningHours({ tz: 'UTC', days: 'mon', from: '08:00', to: '22:00', permanently_closed: 'yes' }));
+});
+
+test('permanently_closed sweeps during normal opening hours after 20 minutes', async () => {
+  const clock = new Date('2026-11-24T12:00:00Z');
+  for (const minutes of [19, 20]) {
+    const commands: unknown[] = [];
+    const handler = createHandler({
+      env: { INSTANCE_ID: 'i-test', OPENING_HOURS: JSON.stringify({ ...hours, permanently_closed: true }), SCHEDULES_ENABLED: 'true' },
+      now: () => clock,
+      ec2: { send: async (command: unknown) => {
+        commands.push(command);
+        return { Reservations: [{ Instances: [{ InstanceId: 'i-test', State: { Name: 'running' },
+          LaunchTime: new Date(clock.getTime() - minutes * 60_000) }] }] };
+      } } as Pick<EC2Client, 'send'>,
+    });
+    await handler();
+    assert.equal(commands.some(c => c instanceof StopInstancesCommand), minutes >= 20, `${minutes} minutes`);
+  }
+});
+
+test('disabled or omitted schedule enablement sweeps weekday sessions after 20 minutes', async () => {
+  const clock = new Date('2026-11-24T12:00:00Z');
+  for (const enabled of ['false', undefined]) {
+    for (const minutes of [19, 20]) {
+      const commands: unknown[] = [];
+      const handler = createHandler({
+        env: { INSTANCE_ID: 'i-test', OPENING_HOURS: JSON.stringify(hours), SCHEDULES_ENABLED: enabled },
+        now: () => clock,
+        ec2: { send: async (command: unknown) => {
+          commands.push(command);
+          return { Reservations: [{ Instances: [{ InstanceId: 'i-test', State: { Name: 'running' },
+            LaunchTime: new Date(clock.getTime() - minutes * 60_000) }] }] };
+        } } as Pick<EC2Client, 'send'>,
+      });
+      await handler();
+      assert.equal(commands.some(c => c instanceof StopInstancesCommand), minutes >= 20,
+        `schedules=${enabled}, age=${minutes}`);
+    }
+  }
 });

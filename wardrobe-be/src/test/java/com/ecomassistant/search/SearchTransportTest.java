@@ -28,6 +28,8 @@ class SearchTransportTest {
                     .isInstanceOf(TransientDependencyException.class)
                     .hasMessage("Dependency temporarily unavailable");
             server.verify(4, postRequestedFor(urlEqualTo("/v1/embeddings")));
+            server.verify(4, postRequestedFor(urlEqualTo("/v1/embeddings"))
+                    .withRequestBody(matchingJsonPath("$.model", equalTo("local-embedding"))));
         }
     }
 
